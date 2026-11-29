@@ -459,6 +459,7 @@ end
 
 -- Só para testes (_G.__TEST): mata todos os inimigos.
 function Combat.debugKillAll(self: Combat): ()
+	-- selene: allow(global_usage)
 	assert((_G :: any).__TEST, "debugKillAll é só para testes")
 	for _, e in self.enemies do
 		e.hp = 0
