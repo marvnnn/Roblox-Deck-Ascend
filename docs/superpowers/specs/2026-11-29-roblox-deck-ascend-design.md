@@ -52,7 +52,7 @@ Saguão no pé da torre. Jogadores se encontram, mostram seus visuais, formam gr
 - **Empate → pedra, papel e tesoura.** Os jogadores dos portais empatados escolhem cada um o seu gesto (botões na tela, ~10 s; quem não escolher recebe um gesto aleatório) e o resultado aparece com animação/emote do avatar. Regra para qualquer número de jogadores: se aparecem **exatamente dois gestos** diferentes, quem fez o gesto perdedor sai da disputa; se aparecem um só ou os três, repete. Acaba quando todos que restam estão no mesmo portal — esse portal vence.
 - Ao entrar num nó de luta, a tela muda para o **combate em 2D**; ao vencer, os jogadores voltam ao cenário 3D na próxima bifurcação.
 - Baralho inicial fraco por personagem; o jogador melhora durante a partida.
-- **Após cada luta:** cada jogador escolhe 1 de 3 cartas (ou pula) e ganha ouro. Itens passivos (relíquias) vêm de elites, eventos e loja. Recompensas são individuais — ninguém disputa.
+- **Após cada luta:** cada jogador escolhe 1 de 3 cartas (ou pula) e ganha ouro. Itens passivos (**relíquias**, que ajudam o jogador durante a partida) vêm de **elites, chefes**, eventos e loja. Recompensas são individuais — ninguém disputa.
 - **Fogueira:** curar ou melhorar uma carta.
 - **Loja (nó do mapa):** gasta **Ouro** para comprar cartas, relíquias, poções ou remover uma carta do baralho. Cada jogador compra com o próprio Ouro.
 
@@ -60,7 +60,8 @@ Saguão no pé da torre. Jogadores se encontram, mostram seus visuais, formam gr
 - **Ouro — moeda da partida.** Ganho em lutas e eventos, gasto nas lojas do mapa. **Zera ao fim da partida.**
 - **Moeda permanente (nome provisório: Cristais).** Ganha jogando (fim de partida, chefes, missões, passe) e guardada entre partidas. Compra visuais: danças/emotes, versos de carta, skins 2D, molduras, efeitos. Nunca compra poder.
 - **Robux:** compra Cristais, visuais exclusivos, conveniência e o passe de temporada.
-- **Chefes dos andares 1 e 2:** cada jogador escolhe 1 de 3 **lendárias** para o resto da partida.
+- **Elites e chefes dão relíquia** a cada jogador.
+- **Chefes dos andares 1 e 2:** cada jogador escolhe 1 de 3 **lendárias** para o resto da partida (além da relíquia).
 - **Chefe final:** cada jogador ganha **1 lendária permanente**, que entra na coleção e pode aparecer em partidas futuras.
 - **Fim:** todos mortos = partida perdida; desbloqueios conquistados permanecem.
 
@@ -140,7 +141,7 @@ Fica fora do MVP: outros personagens, andares 2–3, eventos, coleção permanen
 - "Pular" automático após ~2 min sem ação (proteção contra ausente).
 - Pedra, papel e tesoura: ~10 s para escolher, gesto aleatório se não escolher, regra de eliminação para 3+ jogadores.
 - Nome provisório "Cristais" para a moeda permanente; loja vende cartas, relíquias, poções e remoção de carta.
-- Loja do mapa entra no MVP (relíquias simples só o necessário para a loja).
+- Loja do mapa entra no MVP; 6 relíquias simples (elite, chefe e loja dão relíquia).
 - Mago como personagem do MVP.
 - No MVP, o jogador que sai da partida simplesmente sai do grupo (sem reconexão).
 - Ninguém entra numa partida já começada.
