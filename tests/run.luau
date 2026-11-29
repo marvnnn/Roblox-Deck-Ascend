@@ -4,18 +4,18 @@ local T = require("./TestKit")
 
 _G.__TEST = true
 
+-- Cada task acrescenta o seu spec aqui.
 local SPECS = {
-	function()
-		return require("./smoke.spec")
-	end,
+	"rng",
+	"deck",
 }
 
-for _, load in SPECS do
-	local ok, spec = pcall(load)
+for _, name in SPECS do
+	local ok, spec = pcall(require, "./" .. name .. ".spec")
 	if ok then
 		spec(T)
 	else
-		T.test("load spec", function()
+		T.test("carregar " .. name, function()
 			error(spec)
 		end)
 	end
