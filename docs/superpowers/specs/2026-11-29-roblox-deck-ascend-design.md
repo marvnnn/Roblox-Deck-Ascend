@@ -1,7 +1,7 @@
 # Roblox Deck Ascend — Documento de Design
 
 Data: 2026-11-29
-Status: rascunho para aprovação
+Status: aprovado em 2026-11-29
 
 ## 1. Intenção
 
