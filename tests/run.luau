@@ -11,6 +11,7 @@ local SPECS = {
 	"data",
 	"combat_play",
 	"combat_turn",
+	"map_vote",
 }
 
 for _, name in SPECS do
