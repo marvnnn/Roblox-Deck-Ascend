@@ -13,6 +13,7 @@ local SPECS = {
 	"combat_turn",
 	"map_vote",
 	"rewards_shop",
+	"run_flow",
 }
 
 for _, name in SPECS do

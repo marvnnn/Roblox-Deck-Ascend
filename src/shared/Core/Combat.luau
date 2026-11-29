@@ -457,6 +457,16 @@ function Combat.removePlayer(self: Combat, playerId: number): ()
 	self:advanceIfAllSkipped(self.lastNow)
 end
 
+-- Só para testes (_G.__TEST): mata todos os inimigos.
+function Combat.debugKillAll(self: Combat): ()
+	assert((_G :: any).__TEST, "debugKillAll é só para testes")
+	for _, e in self.enemies do
+		e.hp = 0
+		e.alive = false
+	end
+	self:checkEnd()
+end
+
 function Combat.getResult(self: Combat): CombatResult
 	return self.result
 end
