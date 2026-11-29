@@ -6,7 +6,9 @@ local Rng = require("./Rng")
 
 type CardInstance = Types.CardInstance
 
-local HAND_MAX = 10
+local Config = require("../Data/Config")
+
+local HAND_MAX = Config.HAND_MAX
 
 local Deck = {}
 Deck.__index = Deck

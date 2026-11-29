@@ -8,6 +8,7 @@ _G.__TEST = true
 local SPECS = {
 	"rng",
 	"deck",
+	"data",
 }
 
 for _, name in SPECS do
