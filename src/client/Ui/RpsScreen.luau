@@ -30,18 +30,34 @@ end
 
 function RpsScreen.update(self: any, view: any)
 	local root = self.root
-	Widgets.clear(root)
 	local rps = view.rps
-	Widgets.label(
-		root,
-		string.format("Empate! Pedra, papel e tesoura · rodada %d · %d s", rps.round, rps.secondsLeft),
-		{
-			Size = UDim2.new(1, 0, 0, 50),
-			Position = UDim2.fromOffset(0, 14),
-			Font = Theme.fontBold,
-			TextSize = 26,
-		}
-	)
+	local titleText = if rps.decided
+		then "Resultado do desempate!"
+		else string.format(
+			"Empate! Pedra, papel e tesoura · rodada %d · %d s",
+			rps.round,
+			rps.secondsLeft
+		)
+	-- Só recria os botões quando a estrutura muda; o relógio é atualizado no lugar.
+	local key = table.concat({
+		tostring(rps.inTie),
+		tostring(rps.mine),
+		tostring(rps.round),
+		tostring(rps.decided),
+		tostring(rps.last and #rps.last or 0),
+	}, "|")
+	if key == self.key and self.titleLabel then
+		self.titleLabel.Text = titleText
+		return
+	end
+	self.key = key
+	Widgets.clear(root)
+	self.titleLabel = Widgets.label(root, titleText, {
+		Size = UDim2.new(1, 0, 0, 50),
+		Position = UDim2.fromOffset(0, 14),
+		Font = Theme.fontBold,
+		TextSize = 26,
+	})
 	if rps.last then
 		local parts = {}
 		for _, t in rps.last do
@@ -52,6 +68,14 @@ function RpsScreen.update(self: any, view: any)
 			Position = UDim2.fromOffset(10, 66),
 			TextColor3 = Theme.color.muted,
 		})
+	end
+	if rps.decided then
+		Widgets.label(root, "Indo para o portal vencedor...", {
+			Size = UDim2.new(1, -40, 0, 120),
+			Position = UDim2.fromOffset(20, 180),
+			TextSize = 28,
+		})
+		return
 	end
 	if not rps.inTie then
 		Widgets.label(root, "Os jogadores dos portais empatados estão decidindo...", {

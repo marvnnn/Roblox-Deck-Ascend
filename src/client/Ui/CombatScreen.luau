@@ -1,5 +1,6 @@
 --!strict
 -- Tela de combate 2D: inimigos em cima, grupo no meio, mão embaixo.
+-- Cada parte só é redesenhada quando o que ela mostra muda, para não perder toques.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,46 +13,93 @@ local CombatScreen = {}
 CombatScreen.__index = CombatScreen
 
 local AIM_SECONDS = 4
+local HAND_WIDTH = 1010
+local CARD_WIDTH = 150
+
+local function keyOf(t: any): string
+	-- Chave textual estável de uma tabela simples (para saber se algo mudou).
+	if type(t) ~= "table" then
+		return tostring(t)
+	end
+	local parts = {}
+	for k, v in t do
+		table.insert(parts, tostring(k) .. "=" .. keyOf(v))
+	end
+	table.sort(parts)
+	return "{" .. table.concat(parts, ",") .. "}"
+end
 
 function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent })
 	local root = Widgets.frame(parent, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
-	local self = setmetatable({
+	local function layer(): Frame
+		return Widgets.frame(root, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+	end
+	return setmetatable({
 		root = root,
+		top = layer(), -- inimigos e grupo
+		bottom = layer(), -- mão e botões
 		remotes = remotes,
 		view = nil :: any,
 		selected = nil :: number?,
+		lastAim = "none",
+		topKey = "",
+		bottomKey = "",
+		extraLabels = {} :: { [string]: TextLabel },
 		aims = {} :: { [string]: { target: number?, at: number } },
 		reactions = {} :: { [string]: { emote: number, at: number } },
 	}, CombatScreen)
-	return self
 end
 
 function CombatScreen.destroy(self: any)
 	self.root:Destroy()
 end
 
+function CombatScreen.extraText(self: any, p: any): string
+	local now = os.clock()
+	local extra = Theme.statusText(p.statuses)
+	local aim = self.aims[p.name]
+	if aim and now - aim.at < AIM_SECONDS then
+		local target = aim.target and self.view.combat.enemies[aim.target]
+		extra = if target then "🎯 mirando em " .. target.name else "🎯 escolhendo alvo"
+	end
+	local reaction = self.reactions[p.name]
+	if reaction and now - reaction.at < 3 then
+		extra = (Theme.REACTIONS[reaction.emote] or "") .. "  " .. extra
+	end
+	return extra
+end
+
+-- Atualiza só o texto de status do grupo (mira e reações), sem recriar nada.
+function CombatScreen.refreshExtras(self: any)
+	if not self.view then
+		return
+	end
+	for _, p in self.view.combat.players do
+		local label = self.extraLabels[p.name]
+		if label and label.Parent then
+			label.Text = self:extraText(p)
+		end
+	end
+end
+
 function CombatScreen.onAim(self: any, name: string, target: number?)
 	self.aims[name] = { target = target, at = os.clock() }
-	if self.view then
-		self:render()
-	end
+	self:refreshExtras()
+	task.delay(AIM_SECONDS, function()
+		self:refreshExtras()
+	end)
 end
 
 function CombatScreen.onReact(self: any, name: string, emote: number)
 	self.reactions[name] = { emote = emote, at = os.clock() }
-	if self.view then
-		self:render()
-	end
+	self:refreshExtras()
 	task.delay(3, function()
-		if self.view and self.root.Parent then
-			self:render()
-		end
+		self:refreshExtras()
 	end)
 end
 
 function CombatScreen.update(self: any, view: any)
 	self.view = view
-	-- Se a carta selecionada saiu da mão, desmarca.
 	if self.selected then
 		local still = false
 		for _, c in view.combat.hand do
@@ -82,12 +130,26 @@ function CombatScreen.play(self: any, target: number?)
 	if uid then
 		self.remotes.PlayCard:FireServer(uid, target)
 	end
+	self:render()
+end
+
+function CombatScreen.sendAim(self: any, target: number?)
+	local key = tostring(target)
+	if key ~= self.lastAim then
+		self.lastAim = key
+		self.remotes.Aim:FireServer(target)
+	end
 end
 
 function CombatScreen.render(self: any)
-	local root = self.root
-	Widgets.clear(root)
 	local combat = self.view.combat
+	local selDef = self:selectedDef()
+	local targetKind = if selDef then selDef.target else "None"
+	local topKey = keyOf({ combat.enemies, combat.players, combat.turn, targetKind, self.view.row })
+	if topKey ~= self.topKey then
+		self.topKey = topKey
+		self:renderTop(selDef)
+	end
 	local myId = Players.LocalPlayer.UserId
 	local me = nil
 	for _, p in combat.players do
@@ -95,10 +157,27 @@ function CombatScreen.render(self: any)
 			me = p
 		end
 	end
-	local selDef = self:selectedDef()
-	local now = os.clock()
+	local bottomKey = keyOf({
+		combat.hand,
+		combat.pile,
+		self.selected,
+		me and me.energy,
+		me and me.skipped,
+		me and me.alive,
+	})
+	if bottomKey ~= self.bottomKey then
+		self.bottomKey = bottomKey
+		self:renderBottom(me, selDef)
+	end
+end
 
-	-- Topo: andar e turno.
+function CombatScreen.renderTop(self: any, selDef: any)
+	local root = self.top
+	Widgets.clear(root)
+	self.extraLabels = {}
+	local combat = self.view.combat
+	local myId = Players.LocalPlayer.UserId
+
 	Widgets.label(
 		root,
 		string.format("Andar 1 · Etapa %d/%d · Turno %d", self.view.row, self.view.rowCount, combat.turn),
@@ -109,7 +188,6 @@ function CombatScreen.render(self: any)
 		}
 	)
 
-	-- Inimigos.
 	local enemyRow = Widgets.frame(root, {
 		Size = UDim2.new(1, -40, 0, 230),
 		Position = UDim2.fromOffset(20, 40),
@@ -130,7 +208,7 @@ function CombatScreen.render(self: any)
 		if targetable then
 			Widgets.stroke(panel, Theme.color.highlight, 5)
 			panel.MouseEnter:Connect(function()
-				self.remotes.Aim:FireServer(e.index)
+				self:sendAim(e.index)
 			end)
 		end
 		Widgets.label(panel, e.name, { Size = UDim2.new(1, 0, 0, 34), Font = Theme.fontBold, TextSize = 22 })
@@ -154,7 +232,6 @@ function CombatScreen.render(self: any)
 		})
 	end
 
-	-- Grupo.
 	local partyRow = Widgets.frame(root, {
 		Size = UDim2.new(1, -40, 0, 140),
 		Position = UDim2.fromOffset(20, 280),
@@ -188,25 +265,19 @@ function CombatScreen.render(self: any)
 				Position = UDim2.fromOffset(0, 34),
 			}
 		)
-		local extra = Theme.statusText(p.statuses)
-		local aim = self.aims[p.name]
-		if aim and now - aim.at < AIM_SECONDS then
-			local target = aim.target and combat.enemies[aim.target]
-			extra = if target then "🎯 mirando em " .. target.name else "🎯 escolhendo alvo"
-		end
-		local reaction = self.reactions[p.name]
-		if reaction and now - reaction.at < 3 then
-			extra = (Theme.REACTIONS[reaction.emote] or "") .. "  " .. extra
-		end
-		Widgets.label(panel, extra, {
+		self.extraLabels[p.name] = Widgets.label(panel, self:extraText(p), {
 			Size = UDim2.new(1, -10, 0, 56),
 			Position = UDim2.fromOffset(5, 68),
 			TextSize = 17,
 			TextColor3 = Theme.color.muted,
 		})
 	end
+end
 
-	-- Mão e botões.
+function CombatScreen.renderBottom(self: any, me: any, selDef: any)
+	local root = self.bottom
+	Widgets.clear(root)
+	local combat = self.view.combat
 	local bottom = Widgets.frame(root, {
 		Size = UDim2.new(1, 0, 0, 290),
 		Position = UDim2.new(0, 0, 1, -290),
@@ -220,70 +291,7 @@ function CombatScreen.render(self: any)
 	})
 	Widgets.column(side, 10)
 
-	if me and me.alive then
-		Widgets.label(
-			side,
-			"⚡ " .. me.energy,
-			{ Size = UDim2.fromOffset(220, 50), Font = Theme.fontBold, TextSize = 40 }
-		)
-		Widgets.label(
-			side,
-			string.format("Compra %d · Descarte %d", combat.pile.draw, combat.pile.discard),
-			{
-				Size = UDim2.fromOffset(220, 30),
-				TextColor3 = Theme.color.muted,
-				TextSize = 18,
-			}
-		)
-		Widgets.button(side, if me.skipped then "Esperando o grupo..." else "Pular", function()
-			if not me.skipped then
-				self.selected = nil
-				self.remotes.Skip:FireServer()
-			end
-		end, {
-			Size = UDim2.fromOffset(220, 90),
-			BackgroundColor3 = if me.skipped then Theme.color.disabled else Theme.color.good,
-			TextSize = 28,
-		})
-		local hand = Widgets.frame(bottom, {
-			Size = UDim2.new(1, -270, 1, -20),
-			Position = UDim2.fromOffset(10, 10),
-			BackgroundTransparency = 1,
-		})
-		Widgets.row(hand, 10)
-		local hint = if selDef and selDef.target == "Enemy"
-			then "Toque num inimigo"
-			elseif selDef and selDef.target == "Ally" then "Toque num aliado"
-			else nil
-		for order, c in combat.hand do
-			local playable = not me.skipped and c.cost <= me.energy
-			Widgets.card(hand, c.id, c.upgraded, function()
-				if not playable then
-					return
-				end
-				local def = Cards.get(c.id)
-				if self.selected == c.uid then
-					self.selected = nil
-				elseif def.target == "None" then
-					self.selected = c.uid
-					self:play(nil)
-					return
-				else
-					self.selected = c.uid
-					self.remotes.Aim:FireServer(nil)
-				end
-				self:render()
-			end, { playable = playable, selected = self.selected == c.uid, order = order })
-		end
-		if hint then
-			Widgets.label(root, hint, {
-				Size = UDim2.new(1, 0, 0, 30),
-				Position = UDim2.new(0, 0, 1, -322),
-				TextColor3 = Theme.color.highlight,
-				Font = Theme.fontBold,
-			})
-		end
-	else
+	if not (me and me.alive) then
 		Widgets.label(bottom, "Você caiu. Se o grupo vencer, você volta com 1 de vida.", {
 			Size = UDim2.new(1, -260, 0, 60),
 			Position = UDim2.fromOffset(10, 20),
@@ -300,6 +308,73 @@ function CombatScreen.render(self: any)
 				self.remotes.React:FireServer(i)
 			end, { Size = UDim2.fromOffset(100, 90), TextSize = 40, LayoutOrder = i })
 		end
+		return
+	end
+
+	Widgets.label(
+		side,
+		"⚡ " .. me.energy,
+		{ Size = UDim2.fromOffset(220, 50), Font = Theme.fontBold, TextSize = 40 }
+	)
+	Widgets.label(side, string.format("Compra %d · Descarte %d", combat.pile.draw, combat.pile.discard), {
+		Size = UDim2.fromOffset(220, 30),
+		TextColor3 = Theme.color.muted,
+		TextSize = 18,
+	})
+	Widgets.button(side, if me.skipped then "Esperando o grupo..." else "Pular", function()
+		if not me.skipped then
+			self.selected = nil
+			self.remotes.Skip:FireServer()
+		end
+	end, {
+		Size = UDim2.fromOffset(220, 90),
+		BackgroundColor3 = if me.skipped then Theme.color.disabled else Theme.color.good,
+		TextSize = 28,
+	})
+
+	-- Mão: com 7+ cartas elas se sobrepõem para caber sem invadir a coluna do "Pular".
+	local hand = Widgets.frame(bottom, {
+		Size = UDim2.new(0, HAND_WIDTH, 1, -20),
+		Position = UDim2.fromOffset(10, 10),
+		BackgroundTransparency = 1,
+		ClipsDescendants = false,
+	})
+	local n = #combat.hand
+	local gap = if n > 1 then math.min(10, (HAND_WIDTH - n * CARD_WIDTH) / (n - 1)) else 10
+	Widgets.row(hand, gap)
+	for order, c in combat.hand do
+		local playable = not me.skipped and c.cost <= me.energy
+		local cardButton = Widgets.card(hand, c.id, c.upgraded, function()
+			if not playable then
+				return
+			end
+			local def = Cards.get(c.id)
+			if self.selected == c.uid then
+				self.selected = nil
+			elseif def.target == "None" then
+				self.selected = c.uid
+				self:play(nil)
+				return
+			else
+				self.selected = c.uid
+				self:sendAim(nil)
+			end
+			self:render()
+		end, { playable = playable, selected = self.selected == c.uid, order = order })
+		cardButton.ZIndex = if self.selected == c.uid then 5 else 1
+	end
+
+	local hint = if selDef and selDef.target == "Enemy"
+		then "Toque num inimigo"
+		elseif selDef and selDef.target == "Ally" then "Toque num aliado"
+		else nil
+	if hint then
+		Widgets.label(root, hint, {
+			Size = UDim2.new(1, 0, 0, 30),
+			Position = UDim2.new(0, 0, 1, -322),
+			TextColor3 = Theme.color.highlight,
+			Font = Theme.fontBold,
+		})
 	end
 end
 

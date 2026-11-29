@@ -11,6 +11,19 @@ return function(T)
 			T.eq(a:int(1, 6), b:int(1, 6))
 		end
 	end)
+	T.test("rng: int(1,2) não alterna de forma previsível", function()
+		local r = Rng.new(1)
+		local alternations = 0
+		local prev = r:int(1, 2)
+		for _ = 1, 40 do
+			local v = r:int(1, 2)
+			if v ~= prev then
+				alternations += 1
+			end
+			prev = v
+		end
+		T.truthy(alternations < 40, "sempre alterna")
+	end)
 	T.test("rng: int com min == max", function()
 		T.eq(Rng.new(3):int(3, 3), 3)
 	end)

@@ -19,6 +19,8 @@ type RpsState = {
 	endsAt: number,
 	round: number,
 	last: { { name: string, gesture: string } }?,
+	winner: number?, -- portal decidido; mostrado até revealUntil
+	revealUntil: number?,
 }
 
 type Ctx = {
@@ -111,6 +113,7 @@ local function buildView(ctx: Ctx, player: Player, now: number)
 			secondsLeft = math.max(0, math.ceil(rps.endsAt - now)),
 			round = rps.round,
 			last = rps.last,
+			decided = rps.winner ~= nil,
 		}
 	end
 	return view
@@ -165,7 +168,16 @@ local function startRps(ctx: Ctx, votes: { [number]: number }, tied: { number },
 	ctx.dirty = true
 end
 
+local REVEAL_SECONDS = 3
+
 local function stepRps(ctx: Ctx, rps: RpsState, now: number)
+	-- Rodada decidida: mostra o resultado por alguns segundos antes de seguir.
+	if rps.revealUntil then
+		if now >= rps.revealUntil then
+			choose(ctx, rps.winner :: number, now)
+		end
+		return
+	end
 	local allThrown = true
 	for userId in rps.votes do
 		if not rps.throws[userId] then
@@ -193,10 +205,11 @@ local function stepRps(ctx: Ctx, rps: RpsState, now: number)
 	rps.last = last
 	local eliminated = Rps.resolve(rps.throws) or {}
 	local step = Vote.resolveStep(rps.votes, eliminated)
-	if step.winner then
-		choose(ctx, step.winner, now)
-	elseif next(step.votes) == nil then
-		choose(ctx, ctx.run.rng:pick(rps.tied), now)
+	local decided = step.winner or (if next(step.votes) == nil then ctx.run.rng:pick(rps.tied) else nil)
+	if decided then
+		rps.winner = decided
+		rps.revealUntil = now + REVEAL_SECONDS
+		ctx.dirty = true
 	else
 		rps.votes = step.votes
 		rps.throws = {}
@@ -269,6 +282,12 @@ local function step(ctx: Ctx, now: number)
 		sendViews(ctx, now) -- contagem regressiva muda todo segundo
 		ctx.dirty = false
 		return
+	elseif run.phase == "Reward" or run.phase == "Shop" or run.phase == "Rest" then
+		local before = run.phase
+		run:tick(now)
+		if run.phase ~= before then
+			ctx.dirty = true
+		end
 	elseif run.phase == "Combat" and run.combat then
 		local before = run.combat.turn
 		run.combat:tick(now)

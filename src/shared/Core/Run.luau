@@ -302,6 +302,34 @@ function Run.removePlayer(self: Run, playerId: number): ()
 	self:checkAllDone()
 end
 
+-- Prazo das etapas de escolha: quem não terminou em CHOICE_SECONDS recebe a escolha padrão
+-- (pular carta / primeira lendária, sair da loja, descansar), para ninguém travar o grupo.
+function Run.tick(self: Run, now: number): ()
+	local timed = self.phase == "Reward" or self.phase == "Shop" or self.phase == "Rest"
+	local key = if timed then self.phase .. ":" .. self.row else nil
+	local s = self :: any
+	if s.timedKey ~= key then
+		s.timedKey = key
+		s.timedSince = now
+		return
+	end
+	if not timed or now - s.timedSince < Config.CHOICE_SECONDS then
+		return
+	end
+	for _, p in table.clone(self.players) do
+		if not self.done[p.id] then
+			if self.phase == "Reward" then
+				local choices = self.choices[p.id] or {}
+				self:chooseReward(p.id, if self.node == "Boss" then choices[1] else nil)
+			elseif self.phase == "Shop" then
+				self:leaveShop(p.id)
+			elseif self.phase == "Rest" then
+				self:rest(p.id, "Heal", nil)
+			end
+		end
+	end
+end
+
 function Run.getView(self: Run, playerId: number)
 	local me = self:findPlayer(playerId)
 	local party = {}

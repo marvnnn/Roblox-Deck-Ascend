@@ -18,7 +18,8 @@ function Rng.next(self: Rng): number
 end
 
 function Rng.int(self: Rng, min: number, max: number): number
-	return min + self:next() % (max - min + 1)
+	-- Usa os bits altos: os baixos de um LCG módulo 2^32 têm período curtíssimo.
+	return min + (self:next() // 65536) % (max - min + 1)
 end
 
 function Rng.pick<T>(self: Rng, list: { T }): T
