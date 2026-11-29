@@ -47,7 +47,9 @@ Saguão no pé da torre. Jogadores se encontram, mostram seus visuais, formam gr
 
 ### 4.2 Partida
 - **3 andares.** Cada andar tem um mapa com caminhos ramificados e nós: **luta, luta de elite, evento, loja, fogueira** e termina num **chefe**.
-- **Escolha de caminho no cooperativo:** votação; empate → quem criou o grupo decide.
+- **Navegação em 3D, andando:** entre as lutas, os jogadores andam com seus avatares por um cenário 3D da torre. Ao fim de cada nó, chegam a uma bifurcação com **portais/portas**, cada um mostrando o que vem a seguir (ícone de luta, elite, evento, loja, fogueira ou chefe). Para escolher, o jogador **anda até um portal**.
+- **Escolha de caminho no cooperativo:** cada jogador vota ficando em cima de um portal; quando todos estão em um portal (ou acaba um tempo de ~20 s), vence o portal com mais jogadores; empate → quem criou o grupo decide. O grupo inteiro segue junto.
+- Ao entrar num nó de luta, a tela muda para o **combate em 2D**; ao vencer, os jogadores voltam ao cenário 3D na próxima bifurcação.
 - Baralho inicial fraco por personagem; o jogador melhora durante a partida.
 - **Após cada luta:** cada jogador escolhe 1 de 3 cartas (ou pula) e ganha ouro. Itens passivos (relíquias) vêm de elites, eventos e loja. Recompensas são individuais — ninguém disputa.
 - **Fogueira:** curar ou melhorar uma carta.
@@ -97,7 +99,7 @@ Saguão no pé da torre. Jogadores se encontram, mostram seus visuais, formam gr
 
 Inclui:
 - **1 personagem: Mago**, com ~20 cartas no total (baralho inicial + recompensas).
-- **1 andar** com mapa ramificado: lutas, 1 elite, 1 fogueira, 1 chefe.
+- **1 andar** com caminhos ramificados percorridos a pé em 3D (cenário simples com portais): lutas, 1 elite, 1 fogueira, 1 chefe.
 - ~4 inimigos comuns, 1 elite, 1 chefe, com intenções visíveis.
 - **Combate completo** em solo e cooperativo (2–4 jogadores, mesmo personagem permitido), com turno livre, tempo limite, "Terminar turno", morte e retorno com 1 de vida.
 - Recompensa de carta após luta e escolha de 1 de 3 lendárias no chefe.
@@ -132,4 +134,5 @@ Fica fora do MVP: outros personagens, andares 2–3, loja, eventos, relíquias, 
 - Mago como personagem do MVP.
 - No MVP, o jogador que sai da partida simplesmente sai do grupo (sem reconexão).
 - Ninguém entra numa partida já começada.
-- O lobby é um espaço 3D normal do Roblox (com avatares); só a luta e o mapa da torre são 2D.
+- O lobby e a navegação pela torre são 3D (com avatares); só a luta é 2D. Por isso os visuais de avatar (emotes, efeitos, títulos) também aparecem durante a partida.
+- Escolha de caminho por portais com tempo de ~20 s e maioria de jogadores.
