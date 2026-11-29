@@ -114,13 +114,10 @@ return function(T)
 	end
 	local function refuses(name: string, prep: (any) -> (), call: (any) -> (boolean, string?), code: string)
 		T.test("combate: recusa " .. name, function()
-			local c = H.combat(
-				{
-					H.player(1, { "faisca", "meteoro", "transferir_mana", "faisca", "faisca" }),
-					H.player(2, H.rep("faisca", 5)),
-				},
-				{ "lobo_sombrio", "cogumelo_toxico" }
-			)
+			local c = H.combat({
+				H.player(1, { "faisca", "meteoro", "transferir_mana", "faisca", "faisca" }),
+				H.player(2, H.rep("faisca", 5)),
+			}, { "lobo_sombrio", "cogumelo_toxico" })
 			prep(c)
 			local before = snapshot(c)
 			local ok, err = call(c)

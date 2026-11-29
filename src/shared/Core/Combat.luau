@@ -62,6 +62,7 @@ export type Combat = typeof(setmetatable(
 		result: CombatResult,
 		turn: number,
 		turnStartedAt: number,
+		lastNow: number,
 		rng: Rng.Rng,
 	},
 	Combat
@@ -124,6 +125,7 @@ function Combat.new(setups: { PlayerSetup }, encounter: { string }, rng: Rng.Rng
 		result = "Ongoing" :: CombatResult,
 		turn = 1,
 		turnStartedAt = now,
+		lastNow = now,
 		rng = rng,
 	}, Combat)
 end
@@ -237,6 +239,7 @@ function Combat.playCard(
 		allyTarget = a
 	end
 
+	self.lastNow = math.max(self.lastNow, now)
 	p.deck:takeFromHand(uid)
 	p.energy -= def.cost
 	p.lastActionAt = now
@@ -297,6 +300,161 @@ function Combat.applyEffect(
 			t.statuses[s] = (t.statuses[s] or 0) + e.amount
 		end
 	end
+end
+
+local function decay(statuses: Statuses, key: string)
+	if (statuses[key] or 0) > 0 then
+		statuses[key] -= 1
+		if statuses[key] == 0 then
+			statuses[key] = nil
+		end
+	end
+end
+
+function Combat.skip(self: Combat, playerId: number, now: number): (boolean, string?)
+	if self.result ~= "Ongoing" then
+		return false, "Ended"
+	end
+	local p = self:findPlayer(playerId)
+	if not p then
+		return false, "UnknownPlayer"
+	end
+	if not p.alive then
+		return false, "Dead"
+	end
+	if p.skipped then
+		return false, "Skipped"
+	end
+	self.lastNow = math.max(self.lastNow, now)
+	p.skipped = true
+	p.lastActionAt = now
+	self:advanceIfAllSkipped(now)
+	return true, nil
+end
+
+function Combat.advanceIfAllSkipped(self: Combat, now: number): ()
+	if self.result ~= "Ongoing" then
+		return
+	end
+	for _, p in self.players do
+		if p.alive and not p.skipped then
+			return
+		end
+	end
+	self:runEnemyPhase(now)
+end
+
+function Combat.runEnemyPhase(self: Combat, now: number): ()
+	-- Fim do turno dos jogadores: status deles diminuem.
+	for _, p in self.players do
+		decay(p.statuses, "Weak")
+		decay(p.statuses, "Vulnerable")
+	end
+	-- (1) Queimadura nos inimigos, ignorando escudo.
+	for _, e in self.enemies do
+		local burn = e.statuses.Burn or 0
+		if e.alive and burn > 0 then
+			e.hp -= burn
+			if e.hp <= 0 then
+				e.hp = 0
+				e.alive = false
+			end
+			decay(e.statuses, "Burn")
+		end
+	end
+	self:checkEnd()
+	if self.result ~= "Ongoing" then
+		return
+	end
+	-- (2) Escudo dos inimigos zera; (3) cada um executa a intenção; (4) intenção avança.
+	for _, e in self.enemies do
+		e.block = 0
+	end
+	for _, e in self.enemies do
+		if not e.alive then
+			continue
+		end
+		local intent = e.pattern[e.intentIndex]
+		if intent.kind == "Attack" then
+			for _ = 1, intent.hits do
+				for _, p in self.players do
+					if p.alive then
+						hit(e.statuses, p, intent.amount)
+						if not p.alive then
+							p.deck:discardHand()
+						end
+					end
+				end
+			end
+		elseif intent.kind == "Block" then
+			e.block += intent.amount
+		elseif intent.kind == "Debuff" then
+			for _, p in self.players do
+				if p.alive then
+					p.statuses[intent.status] = (p.statuses[intent.status] or 0) + intent.amount
+				end
+			end
+		end
+		e.intentIndex = e.intentIndex % #e.pattern + 1
+		self:checkEnd()
+		if self.result ~= "Ongoing" then
+			return
+		end
+	end
+	-- (5) Status dos inimigos diminuem.
+	for _, e in self.enemies do
+		decay(e.statuses, "Weak")
+		decay(e.statuses, "Vulnerable")
+	end
+	-- (6) Novo turno.
+	self.turn += 1
+	self.turnStartedAt = now
+	for _, p in self.players do
+		if p.alive then
+			p.block = 0
+			p.deck:discardHand()
+			p.energy = Config.ENERGY_PER_TURN
+			p.deck:draw(Config.DRAW_PER_TURN)
+		end
+		p.skipped = false
+	end
+end
+
+-- Pula automaticamente quem ficou AFK_SECONDS sem agir no turno.
+function Combat.tick(self: Combat, now: number): ()
+	if self.result ~= "Ongoing" then
+		return
+	end
+	self.lastNow = math.max(self.lastNow, now)
+	local changed = false
+	for _, p in self.players do
+		if p.alive and not p.skipped then
+			if now - math.max(self.turnStartedAt, p.lastActionAt) >= Config.AFK_SECONDS then
+				p.skipped = true
+				changed = true
+			end
+		end
+	end
+	if changed then
+		self:advanceIfAllSkipped(now)
+	end
+end
+
+function Combat.removePlayer(self: Combat, playerId: number): ()
+	for i, p in self.players do
+		if p.id == playerId then
+			table.remove(self.players, i)
+			break
+		end
+	end
+	if #self.players == 0 then
+		if self.result == "Ongoing" then
+			self.result = "Defeat"
+		end
+		return
+	end
+	self:checkEnd()
+	self:advanceIfAllSkipped(self.lastNow)
 end
 
 function Combat.getResult(self: Combat): CombatResult
