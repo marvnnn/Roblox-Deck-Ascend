@@ -44,4 +44,4 @@ export type RunPlayer = {
 	legendaries: { string },
 }
 
-return nil
+return {}
