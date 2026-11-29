@@ -1,0 +1,135 @@
+# Roblox Deck Ascend — Documento de Design
+
+Data: 2026-11-29
+Status: rascunho para aprovação
+
+## 1. Intenção
+
+Um roguelike de construção de baralho (deckbuilder) para Roblox, jogável **solo ou em cooperativo**, em que o jogador sobe uma torre de fantasia lutando com cartas. Referência de **gênero**: Slay the Spire 2 — usamos as mecânicas do gênero, mas cartas, personagens, inimigos, nomes, arte e mundo são **originais**.
+
+**Por que Roblox:** a plataforma é social e muito jogada no celular. O jogo precisa de partidas curtas, de jogar com amigos e de visuais que os outros vejam (é daí que vem a receita).
+
+**Como vai ganhar dinheiro:** visuais + conveniência. **Nunca vender poder.**
+
+## 2. Objetivos, não-objetivos e anti-objetivos
+
+**Objetivos**
+- Combate por cartas divertido por si só, em solo e com 2–4 amigos.
+- Partidas de ~25–30 min (3 andares de ~8–10 min).
+- Motivo para voltar: coleção de lendárias, desbloqueios e passe de temporada.
+- Receita com Robux por visuais e conveniência.
+
+**Não-objetivos (por enquanto)**
+- PvP.
+- Troca de cartas entre jogadores.
+- Lançar com todos os personagens e conteúdos — começamos pela versão mínima.
+
+**Anti-objetivos (seria fracasso mesmo funcionando)**
+- Vender cartas ou vantagens de combate (pay-to-win).
+- Um jogador lento ou ausente travar o grupo.
+- Copiar nomes, cartas, arte ou personagens de Slay the Spire.
+- Cliente decidir o resultado de qualquer coisa (dano, recompensas, compras) — tudo é decidido no servidor.
+
+## 3. Mundo
+
+**A Torre Partida** — uma torre que atravessa as nuvens e muda de forma toda vez que alguém entra. Diz a lenda que quem chega ao topo realiza um desejo. Cada andar é um bioma (ex.: floresta encantada → minas de cristal → céu de tempestade).
+
+**Personagens**
+- **Guerreira** — muita vida, defesa, golpes pesados; protege o grupo.
+- **Mago** — feitiços de área e combos; muito dano, frágil.
+- **Ladino** — cartas baratas, veneno, muitas jogadas por turno.
+- **Suporte (bardo/clérigo)** — depois do lançamento; desbloqueável jogando ou com Robux (conveniência).
+
+## 4. Como o jogo funciona
+
+### 4.1 Lobby
+Saguão no pé da torre. Jogadores se encontram, mostram seus visuais, formam grupo (1–4) e entram na torre. Escolha de personagem acontece aqui.
+
+### 4.2 Partida
+- **3 andares.** Cada andar tem um mapa com caminhos ramificados e nós: **luta, luta de elite, evento, loja, fogueira** e termina num **chefe**.
+- **Escolha de caminho no cooperativo:** votação; empate → quem criou o grupo decide.
+- Baralho inicial fraco por personagem; o jogador melhora durante a partida.
+- **Após cada luta:** cada jogador escolhe 1 de 3 cartas (ou pula) e ganha ouro. Itens passivos (relíquias) vêm de elites, eventos e loja. Recompensas são individuais — ninguém disputa.
+- **Fogueira:** curar ou melhorar uma carta.
+- **Chefes dos andares 1 e 2:** cada jogador escolhe 1 de 3 **lendárias** para o resto da partida.
+- **Chefe final:** cada jogador ganha **1 lendária permanente**, que entra na coleção e pode aparecer em partidas futuras.
+- **Fim:** todos mortos = partida perdida; desbloqueios conquistados permanecem.
+
+### 4.3 Combate
+- **Apresentação em tela 2D (só interface):** personagens e monstros aparecem como ilustrações na interface, com vida, escudo e intenções; as cartas ficam na parte de baixo da tela. Não há arena 3D nem avatares na luta.
+- Por turnos: **fase dos jogadores → fase dos inimigos**.
+- Inimigos mostram a **intenção** (o que vão fazer) antes da fase dos jogadores.
+- Cada jogador tem energia por turno, compra cartas e joga ataques, defesas e habilidades.
+- **Fase dos jogadores é simultânea e livre:** qualquer um joga qualquer carta a qualquer momento; cada carta resolve **na hora**, na ordem em que o servidor a recebe. Um jogador pode jogar duas antes do outro jogar uma.
+- Cada jogador aperta **"Terminar turno"**. Quando todos terminam, os inimigos agem.
+- **Tempo limite do turno do grupo: ~60 s**; ao acabar, o turno termina para todos.
+- **Indicador do que os colegas estão fazendo** (ex.: "Ana está mirando no Ogro") para combinar jogadas.
+- Algumas cartas afetam colegas (dar escudo, energia, cura).
+- **No cooperativo, o ataque de um monstro atinge todos os jogadores vivos, com o mesmo valor para cada um** (ex.: intenção "⚔ 8" = 8 de dano em cada jogador, reduzido pelo escudo de cada um).
+- Inimigos escalam com o número de jogadores (ex.: mais vida).
+- **Morte:** o jogador fica fora do resto da luta, assistindo e mandando emotes. Se o grupo vencer, ele **volta com 1 de vida**. Se todos morrerem, a partida acaba.
+
+### 4.4 Progressão entre partidas
+- Coleção de lendárias (do chefe final).
+- Desbloqueio de personagens e cartas jogando.
+- Níveis de dificuldade crescentes (depois da versão mínima).
+
+## 5. Monetização (visual + conveniência)
+
+- **Visuais (Robux):** versos de carta, efeitos de ataque na interface, ilustrações alternativas (skins 2D) dos personagens, emotes, molduras de retrato/perfil. Como a luta é 2D, esses itens precisam ser desenhados para a interface; nas lutas em grupo todos veem os visuais dos colegas. No lobby (3D), o avatar do jogador exibe emotes e molduras/títulos.
+- **Conveniência (Robux):** desbloquear personagem na hora, espaços extras de baralho salvo, opções extras de perfil.
+- **Passe de temporada:** trilha grátis + trilha paga, temporadas de algumas semanas com tema visual.
+- **Moeda do jogo** (ganha jogando) compra parte dos visuais; os exclusivos de Robux ficam mais desejados.
+- **Regra fixa:** nada vendido altera números de combate.
+
+## 6. Abordagens consideradas
+
+**Ferramentas**
+- *Só Roblox Studio* — simples, mas sem versionamento real nem uso do GitHub.
+- **Rojo + VS Code + GitHub (escolhido)** — código Luau em arquivos versionados, sincronizado com o Studio pelo Rojo; mapas/modelos/UI visual seguem no Studio. Permite que o Claude escreva e teste o código.
+- *roblox-ts* — descartado: camada extra sem ganho para o projeto.
+
+**Escopo**
+- *Jogo inteiro de uma vez* — meses até algo jogável; não valida se o combate é divertido.
+- **Versão mínima jogável primeiro (escolhido)** — prova o combate antes de investir em lobby, loja e conteúdo.
+
+## 7. Versão mínima jogável (MVP)
+
+Inclui:
+- **1 personagem: Mago**, com ~20 cartas no total (baralho inicial + recompensas).
+- **1 andar** com mapa ramificado: lutas, 1 elite, 1 fogueira, 1 chefe.
+- ~4 inimigos comuns, 1 elite, 1 chefe, com intenções visíveis.
+- **Combate completo** em solo e cooperativo (2–4 jogadores, mesmo personagem permitido), com turno livre, tempo limite, "Terminar turno", morte e retorno com 1 de vida.
+- Recompensa de carta após luta e escolha de 1 de 3 lendárias no chefe.
+- Lobby simples (formar grupo e entrar). Interface que funcione no celular e no PC.
+- Servidor decide tudo; cliente só envia intenções ("jogar carta X no alvo Y") e mostra o resultado.
+
+Fica fora do MVP: outros personagens, andares 2–3, loja, eventos, relíquias, coleção permanente, salvamento de progresso, moeda do jogo, monetização, passe de temporada, lobby decorado.
+
+**Critério de sucesso do MVP:** um grupo de amigos joga o andar inteiro, entende o combate sem explicação longa e quer jogar de novo.
+
+## 8. Restrições técnicas
+
+- Luau no Roblox; projeto Rojo na pasta `Roblox-Deck-Ascend`, versionado no GitHub (`marvnnn/Roblox-Deck-Ascend`).
+- **Servidor autoritativo:** baralho, mão, energia, dano, recompensas e compras existem só no servidor. RemoteEvents validam tipo, dono, turno, energia e frequência de cada pedido.
+- Jogadas simultâneas resolvidas em fila no servidor, uma por vez, na ordem de chegada.
+- Tratar jogador que sai no meio da partida (sai do grupo; a luta continua sem ele).
+
+## 9. Decisões que ficam com quem construir
+
+- Números de balanceamento: energia por turno, tamanho da mão, vida, dano, ouro.
+- Texto e efeito exato de cada carta, inimigo e chefe do MVP (originais, no tema).
+- Formato do mapa (quantidade de colunas e nós).
+- Estrutura de pastas do projeto Rojo e ferramentas auxiliares (ex.: Wally, Selene, StyLua, framework de testes).
+- Visual da interface, desde que funcione em celular e PC.
+
+## 10. Decisões tomadas por Claude (revisar)
+
+- Partidas de ~25–30 min em 3 andares.
+- Tempo limite de ~60 s por turno do grupo.
+- Empate na votação de caminho decidido por quem criou o grupo.
+- Moeda do jogo comprando parte dos visuais.
+- Mago como personagem do MVP.
+- No MVP, o jogador que sai da partida simplesmente sai do grupo (sem reconexão).
+- Ninguém entra numa partida já começada.
+- O lobby é um espaço 3D normal do Roblox (com avatares); só a luta e o mapa da torre são 2D.
