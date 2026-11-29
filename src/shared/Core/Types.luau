@@ -33,4 +33,15 @@ export type EnemyDef = { id: string, name: string, hp: number, pattern: { Intent
 
 export type RelicDef = { id: string, name: string, text: string }
 
+export type RunPlayer = {
+	id: number,
+	name: string,
+	hp: number,
+	maxHp: number,
+	gold: number,
+	deck: { CardInstance },
+	relics: { string },
+	legendaries: { string },
+}
+
 return nil
