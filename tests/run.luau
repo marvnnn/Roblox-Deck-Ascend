@@ -9,6 +9,7 @@ local SPECS = {
 	"rng",
 	"deck",
 	"data",
+	"combat_play",
 }
 
 for _, name in SPECS do
