@@ -80,6 +80,9 @@ function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent }
 	})
 	-- Toque/clique num lutador da arena.
 	self.arena.onPick = function(a: any)
+		if not (self.view and self.view.combat) then
+			return
+		end
 		if not a.alive then
 			return
 		end
@@ -90,6 +93,9 @@ function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent }
 		end
 	end
 	self.arena.onHover = function(a: any)
+		if not (self.view and self.view.combat) then
+			return
+		end
 		if a.side == "Enemy" and self.targetKind == "Enemy" and a.alive then
 			self:sendAim(a.id)
 		end
@@ -182,6 +188,10 @@ function CombatScreen.selectedDef(self: any)
 end
 
 function CombatScreen.play(self: any, target: number?)
+	if not self.view or not self.view.combat then
+		self.selected = nil
+		return
+	end
 	local uid = self.selected
 	if uid then
 		self.hidden[uid] = true -- some da mão já, sem esperar a animação
@@ -202,6 +212,9 @@ function CombatScreen.sendAim(self: any, target: number?)
 end
 
 function CombatScreen.render(self: any)
+	if not self.view or not self.view.combat then
+		return -- fora do combate (painel de recompensas)
+	end
 	local combat = self.view.combat
 	local selDef = self:selectedDef()
 	self.targetKind = if selDef then selDef.target else "None"
@@ -750,6 +763,8 @@ end
 function CombatScreen.showRewards(self: any, view: any)
 	if not self.rewardsShown then
 		self.rewardsShown = true
+		self.selected = nil
+		self.targetKind = "None"
 		Widgets.clear(self.bottom)
 		self.bottomKey = ""
 		self.header.Text = ""
