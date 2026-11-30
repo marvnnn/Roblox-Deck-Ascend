@@ -19,13 +19,14 @@ end
 local Rewards = {}
 
 -- n cartas distintas do pool: raridade por RARITY_WEIGHTS, depois carta dessa raridade.
-function Rewards.distinctCards(rng: Rng.Rng, n: number): { string }
+-- solo: tira as cartas de grupo (as que só ajudam aliados).
+function Rewards.distinctCards(rng: Rng.Rng, n: number, solo: boolean?): { string }
 	local out: { string } = {}
 	while #out < n do
 		local rarity = rng:weighted(Config.RARITY_WEIGHTS)
 		local candidates = {}
 		for _, id in byRarity[rarity] or {} do
-			if not table.find(out, id) then
+			if not table.find(out, id) and not (solo and Cards.get(id).coop) then
 				table.insert(candidates, id)
 			end
 		end
@@ -36,8 +37,8 @@ function Rewards.distinctCards(rng: Rng.Rng, n: number): { string }
 	return out
 end
 
-function Rewards.cardChoices(rng: Rng.Rng): { string }
-	return Rewards.distinctCards(rng, 3)
+function Rewards.cardChoices(rng: Rng.Rng, solo: boolean?): { string }
+	return Rewards.distinctCards(rng, 3, solo)
 end
 
 function Rewards.legendaryChoices(rng: Rng.Rng): { string }

@@ -87,12 +87,13 @@ function Widgets.column(parent: Instance, padding: number): UIListLayout
 	return l
 end
 
-function Widgets.stroke(parent: Instance, color: Color3, thickness: number)
+function Widgets.stroke(parent: Instance, color: Color3, thickness: number): UIStroke
 	local s = Instance.new("UIStroke")
 	s.Color = color
 	s.Thickness = thickness
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Parent = parent
+	return s
 end
 
 -- Carta clicável. extra: texto extra no rodapé (ex.: preço).
@@ -101,7 +102,14 @@ function Widgets.card(
 	cardId: string,
 	upgraded: boolean,
 	onClick: () -> (),
-	opts: { playable: boolean?, selected: boolean?, extra: string?, order: number? }?
+	opts: {
+		playable: boolean?,
+		selected: boolean?,
+		extra: string?,
+		order: number?,
+		text: string?,
+		textColor: Color3?,
+	}?
 ): TextButton
 	local o = opts or {}
 	local def = Cards.get(cardId)
@@ -137,16 +145,56 @@ function Widgets.card(
 		tostring(def.cost),
 		{ Size = UDim2.fromScale(1, 1), Font = Theme.fontBold, TextSize = 22 }
 	)
-	Widgets.label(b, Cards.textFor(def, upgraded), {
-		Size = UDim2.new(1, -16, 1, -90),
-		Position = UDim2.fromOffset(8, 52),
-		TextColor3 = Theme.color.textDark,
-		TextSize = 16,
+	-- Ilustração: fundo em degradê do elemento + ícone (ou imagem, se for rbxassetid).
+	local look = Theme.cardArt(cardId)
+	local artBox = Widgets.frame(b, {
+		Size = UDim2.new(1, -12, 0, 66),
+		Position = UDim2.fromOffset(6, 47),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		ClipsDescendants = true,
+	})
+	Widgets.corner(artBox, 8)
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = ColorSequence.new(look.from, look.to)
+	gradient.Rotation = 90
+	gradient.Parent = artBox
+	if string.sub(look.icon, 1, 13) == "rbxassetid://" then
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.Size = UDim2.fromScale(1, 1)
+		img.ScaleType = Enum.ScaleType.Crop
+		img.Image = look.icon
+		img.Parent = artBox
+	else
+		Widgets.label(artBox, look.icon, {
+			Size = UDim2.fromScale(1, 1),
+			TextSize = 46,
+			TextWrapped = false,
+		})
+	end
+	if def.coop then
+		Widgets.label(artBox, "👥 Grupo", {
+			Size = UDim2.fromOffset(70, 18),
+			Position = UDim2.new(1, -72, 1, -19),
+			Font = Theme.fontBold,
+			TextSize = 13,
+			TextStrokeTransparency = 0.3,
+		})
+	end
+	-- Texto: o combate pode mandar o texto com o dano já recalculado (fraqueza/vulnerável).
+	local text = Widgets.label(b, o.text or Cards.textFor(def, upgraded), {
+		Size = UDim2.new(1, -12, 0, 62),
+		Position = UDim2.fromOffset(6, 115),
+		TextColor3 = o.textColor or Theme.color.textDark,
+		TextScaled = true,
 		TextYAlignment = Enum.TextYAlignment.Top,
 	})
+	local limit = Instance.new("UITextSizeConstraint")
+	limit.MaxTextSize = 15
+	limit.Parent = text
 	Widgets.label(b, o.extra or (if def.kind == "Attack" then "Ataque" else "Habilidade"), {
-		Size = UDim2.new(1, 0, 0, 30),
-		Position = UDim2.new(0, 0, 1, -34),
+		Size = UDim2.new(1, 0, 0, 26),
+		Position = UDim2.new(0, 0, 1, -29),
 		TextColor3 = Theme.color.textDark,
 		Font = Theme.fontBold,
 		TextSize = 16,
