@@ -14,7 +14,7 @@ Roguelike de construção de baralho para Roblox, jogável **solo ou em grupo (a
 ## Como rodar o jogo
 
 ### O que você precisa
-- [Roblox Studio](https://create.roblox.com/)
+- [Roblox Studio](https://create.roblox.com/) (no Linux, via [Vinegar](https://vinegarhq.org/); veja [Rodando no Linux](#rodando-no-linux))
 - [Git](https://git-scm.com/)
 - [Rokit](https://github.com/rojo-rbx/rokit), que instala as outras ferramentas (Rojo, Lune, StyLua, Selene) nas versões do projeto
 
@@ -54,6 +54,33 @@ A lista completa do que testar está em [`docs/PLAYTEST.md`](docs/PLAYTEST.md).
 rojo build -o build/game.rbxl
 ```
 Abra `build/game.rbxl` no Studio.
+
+### Rodando no Linux
+O Roblox Studio não tem versão para Linux, mas roda pelo [Vinegar](https://vinegarhq.org/), que usa o Wine por baixo. As ferramentas de linha de comando (Rokit, Rojo, Lune, StyLua, Selene) rodam nativamente, então os passos acima continuam valendo, com estas diferenças:
+
+**1. Instalar o Rokit**
+```bash
+curl -sSf https://raw.githubusercontent.com/rojo-rbx/rokit/main/scripts/install.sh | bash
+```
+Feche e abra o terminal (ou rode `source ~/.bashrc`) para o comando `rokit` passar a existir. Depois siga o passo 1 normalmente (`git clone`, `rokit install`).
+
+**2. Instalar o Studio pelo Vinegar**
+```bash
+flatpak install flathub org.vinegarhq.Vinegar
+flatpak run org.vinegarhq.Vinegar studio run
+```
+Na primeira vez ele baixa o Studio e pede login na conta Roblox.
+
+**3. Instalar o plugin do Rojo**
+O `rojo plugin install` procura o Studio nas pastas do Windows/macOS e não acha o Studio do Vinegar. Instale o plugin por dentro do Studio: aba **Toolbox → Creator Store → Plugins**, busque **Rojo** (autor *Rojo*) e clique em **Install**. Use a mesma versão principal do Rojo do `rokit.toml` (7.x).
+
+**4. Ligar e conectar**
+Rode `rojo serve` no terminal do Linux e siga os passos 3 e 4 normalmente. O Studio dentro do Wine enxerga o `localhost` da sua máquina, então o **Rojo → Connect** funciona sem ajuste.
+
+**Problemas comuns**
+- **Tela preta ou travando:** em `flatpak run org.vinegarhq.Vinegar` (abre as configurações), troque o renderizador do Studio para **Vulkan** ou **D3D11**.
+- **Testes com vários jogadores (Clients and Servers)** abrem várias janelas do Studio e pesam bastante no Wine. Se travar, teste com 2 jogadores.
+- **Testes e formatação** (`lune run tests/run`, `stylua`, `selene`) não precisam do Studio e rodam direto no Linux.
 
 ---
 
