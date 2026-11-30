@@ -24,6 +24,16 @@ export type Phase =
 	| "Defeat"
 	| "Abandoned"
 
+-- O que cada jogador ganhou na última luta vencida.
+export type Loot = {
+	id: number,
+	name: string,
+	gold: number,
+	relic: string?,
+	cards: number, -- quantas cartas para escolher
+	legendary: boolean,
+}
+
 local Run = {}
 Run.__index = Run
 
@@ -40,6 +50,7 @@ export type Run = typeof(setmetatable(
 		choices: { [number]: { string } },
 		done: { [number]: boolean },
 		shops: { [number]: Shop.ShopStock },
+		loot: { Loot }?,
 	},
 	Run
 ))
@@ -58,6 +69,7 @@ function Run.new(players: { { id: number, name: string } }, seed: number): Run
 		choices = {},
 		done = {},
 		shops = {},
+		loot = nil,
 	}, Run)
 	for _, info in players do
 		local deck = {}
@@ -133,7 +145,7 @@ function Run.choosePath(self: Run, optionIndex: number, now: number): (boolean, 
 		self.phase = "Combat"
 	elseif node == "Shop" then
 		for _, p in self.players do
-			self.shops[p.id] = Shop.generate(self.rng, p.relics)
+			self.shops[p.id] = Shop.generate(self.rng, p.relics, #self.players == 1)
 		end
 		self.phase = "Shop"
 	else
@@ -153,21 +165,34 @@ function Run.onCombatEnded(self: Run): ()
 	end
 	local finalHp = combat:getFinalHp()
 	local node = self.node :: NodeType
+	local solo = #self.players == 1
+	self.loot = {}
 	for _, p in self.players do
 		p.hp = finalHp[p.id] or p.hp
 		if table.find(p.relics, "pedra_da_vigilia") then
 			p.hp = math.min(p.maxHp, p.hp + 6)
 		end
-		p.gold += Rewards.gold(self.rng, node)
+		local gold = Rewards.gold(self.rng, node)
+		p.gold += gold
+		local relic: string? = nil
 		if node == "Elite" or node == "Boss" then
-			local relic = Rewards.relic(self.rng, p.relics)
+			relic = Rewards.relic(self.rng, p.relics)
 			if relic then
 				Rewards.grantRelic(p, relic)
 			end
 		end
 		self.choices[p.id] = if node == "Boss"
 			then Rewards.legendaryChoices(self.rng)
-			else Rewards.cardChoices(self.rng)
+			else Rewards.cardChoices(self.rng, solo)
+		-- O que cada um ganhou, para a tela de vitória do combate.
+		table.insert(self.loot, {
+			id = p.id,
+			name = p.name,
+			gold = gold,
+			relic = relic,
+			cards = #self.choices[p.id],
+			legendary = node == "Boss",
+		})
 	end
 	self.done = {}
 	self.phase = "Reward"
@@ -352,6 +377,7 @@ function Run.getView(self: Run, playerId: number)
 		party = party,
 		combat = if self.phase == "Combat" and self.combat then self.combat:getView(playerId) else nil,
 		choices = if self.phase == "Reward" then self.choices[playerId] else nil,
+		loot = if self.phase == "Reward" then self.loot else nil,
 		chosen = if self.phase == "Reward"
 				or self.phase == "Shop"
 				or self.phase == "Rest"

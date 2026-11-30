@@ -22,6 +22,7 @@ export type CardDef = {
 	rarity: "Starter" | "Common" | "Uncommon" | "Rare" | "Legendary",
 	effects: { Effect },
 	text: string,
+	coop: boolean?, -- carta de grupo: só aparece no multiplayer
 }
 
 export type Intent =

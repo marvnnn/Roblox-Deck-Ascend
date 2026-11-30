@@ -80,6 +80,12 @@ local function card(
 	}
 end
 
+-- Carta de grupo: só faz sentido com aliados, então só aparece no multiplayer.
+local function coop(def: CardDef): CardDef
+	def.coop = true
+	return def
+end
+
 local function dmg(n: number, to: any, hits: number?): Effect
 	return { kind = "Damage", amount = n, to = to, hits = hits }
 end
@@ -111,17 +117,17 @@ local ALL: { CardDef } = {
 		status("Weak", 1, "Target"),
 	}),
 	card("chuva_de_brasas", "Chuva de Brasas", 2, "Attack", "None", "Common", { dmg(5, "AllEnemies") }),
-	card("escudo_compartilhado", "Escudo Compartilhado", 1, "Skill", "Ally", "Common", {
+	coop(card("escudo_compartilhado", "Escudo Compartilhado", 1, "Skill", "Ally", "Common", {
 		blk(4, "Self"),
 		blk(4, "Target"),
-	}),
+	})),
 	card("estudo_rapido", "Estudo Rápido", 0, "Skill", "None", "Common", { draw(2) }),
 	card("lanca_de_gelo", "Lança de Gelo", 2, "Attack", "Enemy", "Common", { dmg(12, "Target") }),
 	card("fagulha_dupla", "Fagulha Dupla", 1, "Attack", "Enemy", "Common", { dmg(3, "Target", 2) }),
-	card("muralha_de_gelo", "Muralha de Gelo", 2, "Skill", "None", "Uncommon", { blk(8, "AllAllies") }),
-	card("transferir_mana", "Transferir Mana", 1, "Skill", "Ally", "Uncommon", { energy(2, "Target") }),
+	coop(card("muralha_de_gelo", "Muralha de Gelo", 2, "Skill", "None", "Uncommon", { blk(8, "AllAllies") })),
+	coop(card("transferir_mana", "Transferir Mana", 1, "Skill", "Ally", "Uncommon", { energy(2, "Target") })),
 	card("incendiar", "Incendiar", 1, "Skill", "None", "Uncommon", { status("Burn", 3, "AllEnemies") }),
-	card("toque_curativo", "Toque Curativo", 1, "Skill", "Ally", "Uncommon", { heal(6, "Target") }),
+	coop(card("toque_curativo", "Toque Curativo", 1, "Skill", "Ally", "Uncommon", { heal(6, "Target") })),
 	card(
 		"marca_arcana",
 		"Marca Arcana",
@@ -202,6 +208,9 @@ end
 function Cards.nameFor(def: CardDef, upgraded: boolean): string
 	return if upgraded then def.name .. "+" else def.name
 end
+
+-- Texto de uma lista de efeitos (o cliente usa com o dano já recalculado pelos status).
+Cards.describe = textOf
 
 function Cards.textFor(def: CardDef, upgraded: boolean): string
 	return textOf(Cards.effectsFor(def, upgraded))

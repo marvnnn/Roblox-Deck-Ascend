@@ -15,9 +15,9 @@ export type BuyItem = { kind: "Card", index: number } | { kind: "Relic" } | { ki
 
 local Shop = {}
 
-function Shop.generate(rng: Rng.Rng, owned: { string }): ShopStock
+function Shop.generate(rng: Rng.Rng, owned: { string }, solo: boolean?): ShopStock
 	local cards = {}
-	for _, id in Rewards.distinctCards(rng, 4) do
+	for _, id in Rewards.distinctCards(rng, 4, solo) do
 		local rarity = Cards.get(id).rarity
 		table.insert(cards, { id = id, price = (Config.PRICE :: any)[rarity], sold = false })
 	end

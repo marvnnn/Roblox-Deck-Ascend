@@ -167,14 +167,21 @@ end
 
 -- Golpe único: Weak do atacante, Vulnerable do alvo, escudo absorve primeiro.
 -- Retorna (vida perdida, escudo gasto).
-local function hit(attacker: Statuses, target: Fighter, base: number): (number, number)
+-- Dano de um golpe depois dos status (Weak de quem ataca, Vulnerable do alvo).
+-- O cliente usa a mesma conta para mostrar o valor real nas cartas e intenções.
+function Combat.damageFor(base: number, attacker: Statuses?, target: Statuses?): number
 	local amount = base
-	if (attacker.Weak or 0) > 0 then
+	if ((attacker or {}).Weak or 0) > 0 then
 		amount = math.floor(amount * Config.WEAK_MULT)
 	end
-	if (target.statuses.Vulnerable or 0) > 0 then
+	if ((target or {}).Vulnerable or 0) > 0 then
 		amount = math.floor(amount * Config.VULNERABLE_MULT)
 	end
+	return amount
+end
+
+local function hit(attacker: Statuses, target: Fighter, base: number): (number, number)
+	local amount = Combat.damageFor(base, attacker, target.statuses)
 	local absorbed = math.min(target.block, amount)
 	target.block -= absorbed
 	local before = target.hp
