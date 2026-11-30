@@ -24,6 +24,30 @@ export type PlayerSetup = {
 
 export type CombatResult = "Ongoing" | "Victory" | "Defeat"
 
+-- Registro do que aconteceu, para o cliente animar.
+-- side/id: "Player" + UserId, ou "Enemy" + índice do inimigo.
+export type FxRef = { side: "Player" | "Enemy", id: number }
+export type FxResult = {
+	side: "Player" | "Enemy",
+	id: number,
+	kind: "Damage" | "Block" | "Heal" | "Status" | "Energy" | "Draw",
+	amount: number,
+	absorbed: number?,
+	status: string?,
+	hp: number, -- vida depois deste efeito
+	block: number, -- escudo depois deste efeito
+	died: boolean?,
+}
+export type FxAction = {
+	kind: string, -- "Card" | "Attack" | "Block" | "Debuff" | "Burn" | "EnemyTurn" | "NewTurn"
+	actor: FxRef?,
+	target: FxRef?,
+	card: string?,
+	upgraded: boolean?,
+	turn: number?,
+	results: { FxResult },
+}
+
 type Statuses = { [string]: number }
 
 type Fighter = {
@@ -64,6 +88,7 @@ export type Combat = typeof(setmetatable(
 		turnStartedAt: number,
 		lastNow: number,
 		rng: Rng.Rng,
+		log: { FxAction },
 	},
 	Combat
 ))
@@ -127,6 +152,7 @@ function Combat.new(setups: { PlayerSetup }, encounter: { string }, rng: Rng.Rng
 		turnStartedAt = now,
 		lastNow = now,
 		rng = rng,
+		log = {},
 	}, Combat)
 end
 
@@ -140,7 +166,8 @@ function Combat.findPlayer(self: Combat, playerId: number): CombatPlayer?
 end
 
 -- Golpe único: Weak do atacante, Vulnerable do alvo, escudo absorve primeiro.
-local function hit(attacker: Statuses, target: Fighter, base: number): ()
+-- Retorna (vida perdida, escudo gasto).
+local function hit(attacker: Statuses, target: Fighter, base: number): (number, number)
 	local amount = base
 	if (attacker.Weak or 0) > 0 then
 		amount = math.floor(amount * Config.WEAK_MULT)
@@ -150,13 +177,44 @@ local function hit(attacker: Statuses, target: Fighter, base: number): ()
 	end
 	local absorbed = math.min(target.block, amount)
 	target.block -= absorbed
+	local before = target.hp
 	target.hp -= amount - absorbed
 	if target.hp <= 0 then
 		target.hp = 0
 		target.alive = false
 	end
+	return before - target.hp, absorbed
 end
 Combat._hit = hit
+
+local function refOf(t: any): FxRef
+	if t.index then
+		return { side = "Enemy", id = t.index }
+	end
+	return { side = "Player", id = t.id }
+end
+
+local function result(t: any, kind: any, amount: number): FxResult
+	local r = refOf(t)
+	return { side = r.side, id = r.id, kind = kind, amount = amount, hp = t.hp, block = t.block }
+end
+
+-- Golpe que fica registrado nos resultados da ação.
+local function loggedHit(action: FxAction, attacker: Statuses, target: Fighter, base: number)
+	local wasAlive = target.alive
+	local dealt, absorbed = hit(attacker, target, base)
+	local r = result(target, "Damage", dealt)
+	r.absorbed = absorbed
+	r.died = wasAlive and not target.alive
+	table.insert(action.results, r)
+end
+
+-- Entrega e esvazia o registro de ações.
+function Combat.drainLog(self: Combat): { FxAction }
+	local log = self.log
+	self.log = {}
+	return log
+end
 
 function Combat.checkEnd(self: Combat): ()
 	if self.result ~= "Ongoing" then
@@ -244,9 +302,19 @@ function Combat.playCard(
 	p.energy -= def.cost
 	p.lastActionAt = now
 
+	local target = enemyTarget or allyTarget
+	local action: FxAction = {
+		kind = "Card",
+		actor = refOf(p),
+		target = if target then refOf(target) else nil,
+		card = card.id,
+		upgraded = card.upgraded,
+		results = {},
+	}
 	for _, e in Cards.effectsFor(def, card.upgraded) do
-		self:applyEffect(p, e, enemyTarget, allyTarget)
+		self:applyEffect(p, e, enemyTarget, allyTarget, action)
 	end
+	table.insert(self.log, action)
 
 	p.deck:discard(card)
 	self:checkEnd()
@@ -258,8 +326,10 @@ function Combat.applyEffect(
 	p: CombatPlayer,
 	e: Effect,
 	enemyTarget: CombatEnemy?,
-	allyTarget: CombatPlayer?
+	allyTarget: CombatPlayer?,
+	action: FxAction?
 ): ()
+	local fx: FxAction = action or { kind = "Card", results = {} }
 	-- Lista de alvos do efeito.
 	local targets: { any } = {}
 	if e.to == "Self" then
@@ -284,20 +354,28 @@ function Combat.applyEffect(
 		if e.kind == "Damage" then
 			for _ = 1, e.hits or 1 do
 				if t.alive then
-					hit(p.statuses, t, e.amount)
+					loggedHit(fx, p.statuses, t, e.amount)
 				end
 			end
 		elseif e.kind == "Block" then
 			t.block += e.amount
+			table.insert(fx.results, result(t, "Block", e.amount))
 		elseif e.kind == "Heal" then
+			local before = t.hp
 			t.hp = math.min(t.maxHp, t.hp + e.amount)
+			table.insert(fx.results, result(t, "Heal", t.hp - before))
 		elseif e.kind == "Energy" then
 			t.energy += e.amount
+			table.insert(fx.results, result(t, "Energy", e.amount))
 		elseif e.kind == "Draw" then
 			t.deck:draw(e.amount)
+			table.insert(fx.results, result(t, "Draw", e.amount))
 		elseif e.kind == "Status" then
 			local s = e.status :: string
 			t.statuses[s] = (t.statuses[s] or 0) + e.amount
+			local r = result(t, "Status", e.amount)
+			r.status = s
+			table.insert(fx.results, r)
 		end
 	end
 end
@@ -350,16 +428,21 @@ function Combat.runEnemyPhase(self: Combat, now: number): ()
 		decay(p.statuses, "Weak")
 		decay(p.statuses, "Vulnerable")
 	end
+	table.insert(self.log, { kind = "EnemyTurn", results = {} })
 	-- (1) Queimadura nos inimigos, ignorando escudo.
 	for _, e in self.enemies do
 		local burn = e.statuses.Burn or 0
 		if e.alive and burn > 0 then
+			local before = e.hp
 			e.hp -= burn
 			if e.hp <= 0 then
 				e.hp = 0
 				e.alive = false
 			end
 			decay(e.statuses, "Burn")
+			local r = result(e, "Damage", before - e.hp)
+			r.died = not e.alive
+			table.insert(self.log, { kind = "Burn", actor = refOf(e), results = { r } })
 		end
 	end
 	self:checkEnd()
@@ -375,11 +458,12 @@ function Combat.runEnemyPhase(self: Combat, now: number): ()
 			continue
 		end
 		local intent = e.pattern[e.intentIndex]
+		local action: FxAction = { kind = intent.kind, actor = refOf(e), results = {} }
 		if intent.kind == "Attack" then
 			for _ = 1, intent.hits do
 				for _, p in self.players do
 					if p.alive then
-						hit(e.statuses, p, intent.amount)
+						loggedHit(action, e.statuses, p, intent.amount)
 						if not p.alive then
 							p.deck:discardHand()
 						end
@@ -388,13 +472,18 @@ function Combat.runEnemyPhase(self: Combat, now: number): ()
 			end
 		elseif intent.kind == "Block" then
 			e.block += intent.amount
+			table.insert(action.results, result(e, "Block", intent.amount))
 		elseif intent.kind == "Debuff" then
 			for _, p in self.players do
 				if p.alive then
 					p.statuses[intent.status] = (p.statuses[intent.status] or 0) + intent.amount
+					local r = result(p, "Status", intent.amount)
+					r.status = intent.status
+					table.insert(action.results, r)
 				end
 			end
 		end
+		table.insert(self.log, action)
 		e.intentIndex = e.intentIndex % #e.pattern + 1
 		self:checkEnd()
 		if self.result ~= "Ongoing" then
@@ -409,6 +498,7 @@ function Combat.runEnemyPhase(self: Combat, now: number): ()
 	-- (6) Novo turno.
 	self.turn += 1
 	self.turnStartedAt = now
+	table.insert(self.log, { kind = "NewTurn", turn = self.turn, results = {} })
 	for _, p in self.players do
 		if p.alive then
 			p.block = 0

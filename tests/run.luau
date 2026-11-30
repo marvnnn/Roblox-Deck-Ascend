@@ -11,6 +11,7 @@ local SPECS = {
 	"data",
 	"combat_play",
 	"combat_turn",
+	"combat_fx",
 	"map_vote",
 	"rewards_shop",
 	"run_flow",

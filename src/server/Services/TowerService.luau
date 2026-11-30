@@ -33,6 +33,7 @@ type Ctx = {
 	rps: RpsState?,
 	endAt: number?,
 	dirty: boolean,
+	fxSeq: number,
 }
 
 local GESTURE_EMOJI = { Rock = "✊", Paper = "✋", Scissors = "✌" }
@@ -119,13 +120,26 @@ local function buildView(ctx: Ctx, player: Player, now: number)
 	return view
 end
 
+-- As ações do combate desde a última view vão junto com ela (mesma ordem garantida),
+-- inclusive na view que já mostra a recompensa ou a derrota.
 local function sendViews(ctx: Ctx, now: number)
 	local view = remotes.View
 	if not view then
 		return
 	end
+	local fx = nil
+	local combat = ctx.run.combat
+	if combat then
+		local events = combat:drainLog()
+		if #events > 0 then
+			ctx.fxSeq += 1
+			fx = { seq = ctx.fxSeq, events = events }
+		end
+	end
 	for _, player in ctx.players do
-		view:FireClient(player, buildView(ctx, player, now))
+		local v = buildView(ctx, player, now)
+		v.combatFx = fx
+		view:FireClient(player, v)
 	end
 end
 
@@ -337,6 +351,7 @@ function TowerService.createRun(players: { Player })
 		rps = nil,
 		endAt = nil,
 		dirty = true,
+		fxSeq = 0,
 	}
 	table.insert(contexts, ctx)
 	for _, p in players do
