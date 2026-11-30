@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 local Actor = require(script.Parent.Actor)
 local Monsters = require(script.Parent.Monsters)
 local Heroes = require(script.Parent.Heroes)
+local Sfx = require(script.Parent.Sfx)
 
 local Arena = {}
 Arena.__index = Arena
@@ -181,6 +182,7 @@ function Arena.new()
 			end
 		end)
 	)
+	self:frameCamera()
 	return self
 end
 
@@ -481,6 +483,273 @@ function Arena.projectile(
 	end
 	ball:Destroy()
 	self:burst(to, color, 3.5 * s)
+end
+
+-- ───────── Magias por elemento ─────────
+
+local ELEMENT_COLOR = {
+	fire = Color3.fromRGB(255, 120, 30),
+	meteor = Color3.fromRGB(255, 90, 20),
+	ice = Color3.fromRGB(150, 225, 255),
+	spark = Color3.fromRGB(255, 235, 110),
+	arcane = Color3.fromRGB(175, 120, 255),
+}
+Arena.ELEMENT_COLOR = ELEMENT_COLOR
+
+-- Explosão visual do Roblox, sem empurrar nem quebrar nada.
+function Arena.explosion(self: any, at: Vector3, radius: number)
+	local e = Instance.new("Explosion")
+	e.Position = at
+	e.BlastRadius = radius
+	e.BlastPressure = 0
+	e.DestroyJointRadiusPercent = 0
+	e.ExplosionType = Enum.ExplosionType.NoCraters
+	e.Parent = self.folder
+end
+
+-- Estilhaços que voam para fora e somem (gelo, pedra).
+function Arena.shards(self: any, at: Vector3, color: Color3, material: Enum.Material, count: number)
+	for _ = 1, count do
+		local s = part(self.folder, {
+			Size = Vector3.new(0.3, 0.3, math.random() * 0.8 + 0.5),
+			Color = color,
+			Material = material,
+			Transparency = 0.15,
+			CastShadow = false,
+			CFrame = CFrame.new(at) * CFrame.Angles(math.random() * 6, math.random() * 6, 0),
+		})
+		local dir = Vector3.new(math.random() - 0.5, math.random() * 0.8, math.random() - 0.5).Unit
+		tween(s, 0.5, {
+			CFrame = CFrame.new(at + dir * (2 + math.random() * 2))
+				* CFrame.Angles(math.random() * 6, math.random() * 6, 0),
+			Transparency = 1,
+		})
+		task.delay(0.55, function()
+			s:Destroy()
+		end)
+	end
+end
+
+local function trail(ball: BasePart, color: Color3, width: number, life: number)
+	local a0 = Instance.new("Attachment")
+	a0.Position = Vector3.new(0, width / 2, 0)
+	a0.Parent = ball
+	local a1 = Instance.new("Attachment")
+	a1.Position = Vector3.new(0, -width / 2, 0)
+	a1.Parent = ball
+	local t = Instance.new("Trail")
+	t.Attachment0 = a0
+	t.Attachment1 = a1
+	t.Color = ColorSequence.new(color)
+	t.LightEmission = 1
+	t.Lifetime = life
+	t.Transparency = NumberSequence.new(0, 1)
+	t.Parent = ball
+end
+
+local function glow(p: BasePart, color: Color3, range: number)
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Range = range
+	l.Brightness = 3
+	l.Parent = p
+end
+
+-- Move `p` de `from` até `to` em `seconds`, com arco e giro opcionais. Espera até chegar.
+local function fly(
+	p: BasePart,
+	from: Vector3,
+	to: Vector3,
+	seconds: number,
+	arc: number,
+	spin: number,
+	wobble: number?
+)
+	local start = os.clock()
+	local look = (to - from)
+	while p.Parent do
+		local k = math.min(1, (os.clock() - start) / seconds)
+		local pos = from:Lerp(to, k) + Vector3.new(0, math.sin(k * math.pi) * arc, 0)
+		if wobble then
+			pos += Vector3.new(0, math.sin(k * 40) * wobble * (1 - k), math.cos(k * 33) * wobble * (1 - k))
+		end
+		if look.Magnitude > 0.01 then
+			p.CFrame = CFrame.lookAt(pos, pos + look) * CFrame.Angles(0, 0, k * spin)
+		else
+			p.Position = pos
+		end
+		if k >= 1 then
+			break
+		end
+		RunService.RenderStepped:Wait()
+	end
+end
+
+-- Magia voando até o alvo e o impacto, conforme o elemento da carta. Espera até o impacto.
+function Arena.spell(self: any, element: string, from: Vector3, to: Vector3, seconds: number, power: number)
+	local color = ELEMENT_COLOR[element] or ELEMENT_COLOR.arcane
+	if element == "fire" then
+		Sfx.play("fire_cast")
+		local ball = neon(self.folder, Vector3.one * (0.9 * power), color)
+		local fire = Instance.new("Fire")
+		fire.Size = 3 * power
+		fire.Heat = 0
+		fire.Color = color
+		fire.SecondaryColor = Color3.fromRGB(255, 220, 80)
+		fire.Parent = ball
+		trail(ball, color, 0.8 * power, 0.3)
+		glow(ball, color, 10)
+		fly(ball, from, to, seconds, 2.5, 0)
+		ball:Destroy()
+		Sfx.play("fire_hit")
+		self:explosion(to, 3 * power)
+		self:burst(to, color, 4 * power)
+		self:shake(0.25 * power)
+	elseif element == "meteor" then
+		-- Rocha em chamas caindo do céu sobre o alvo.
+		local sky = to + Vector3.new(6, 26, 4)
+		local rock = part(self.folder, {
+			Size = Vector3.one * 2.4,
+			Shape = Enum.PartType.Ball,
+			Color = Color3.fromRGB(70, 50, 40),
+			Material = Enum.Material.Slate,
+		})
+		local fire = Instance.new("Fire")
+		fire.Size = 8
+		fire.Heat = 0
+		fire.Color = color
+		fire.Parent = rock
+		trail(rock, color, 2.2, 0.5)
+		glow(rock, color, 18)
+		Sfx.play("fire_cast", 0.7)
+		fly(rock, sky, to, seconds * 1.4, 0, 8)
+		rock:Destroy()
+		Sfx.play("meteor_hit")
+		self:explosion(to, 8)
+		self:burst(to, color, 9)
+		self:shards(to, Color3.fromRGB(80, 60, 45), Enum.Material.Slate, 10)
+		self:shake(1.2)
+	elseif element == "ice" then
+		Sfx.play("ice_cast")
+		local shard = part(self.folder, {
+			Size = Vector3.new(0.5, 0.5, 2.2) * power,
+			Color = color,
+			Material = Enum.Material.Ice,
+			Transparency = 0.1,
+			CastShadow = false,
+		})
+		trail(shard, color, 0.5 * power, 0.25)
+		glow(shard, color, 8)
+		fly(shard, from, to, seconds, 0.8, 20)
+		shard:Destroy()
+		Sfx.play("ice_hit")
+		self:shards(to, color, Enum.Material.Ice, 8)
+		self:burst(to, color, 3 * power)
+	elseif element == "spark" then
+		Sfx.play("cast", 1.3)
+		local ball = neon(self.folder, Vector3.one * 0.6 * power, color)
+		local sp = Instance.new("Sparkles")
+		sp.SparkleColor = color
+		sp.Parent = ball
+		trail(ball, color, 0.4, 0.15)
+		glow(ball, color, 7)
+		fly(ball, from, to, seconds * 0.8, 0.5, 0, 0.8)
+		ball:Destroy()
+		Sfx.play("spark_hit")
+		self:burst(to, color, 2.6 * power)
+	else
+		Sfx.play("cast")
+		local ball = neon(self.folder, Vector3.one * power, color)
+		local sp = Instance.new("Sparkles")
+		sp.SparkleColor = color
+		sp.Parent = ball
+		trail(ball, color, 0.7 * power, 0.3)
+		glow(ball, color, 9)
+		fly(ball, from, to, seconds, 2, 0)
+		ball:Destroy()
+		Sfx.play("arcane_hit")
+		self:burst(to, color, 3.5 * power)
+	end
+end
+
+-- ───────── Saque da vitória ─────────
+
+-- Meio dos monstros (de onde sai o saque quando não se sabe quem morreu por último).
+function Arena.enemyCenter(self: any): Vector3
+	local sum, n = Vector3.zero, 0
+	for _, a in self.enemies do
+		sum += a.base.Position
+		n += 1
+	end
+	return if n > 0 then sum / n + Vector3.new(0, 2, 0) else ORIGIN + Vector3.new(6, 2, 0)
+end
+
+-- Moedas de ouro saltando do monstro, quicando no chão e sumindo.
+function Arena.coins(self: any, at: Vector3, count: number)
+	for i = 1, count do
+		task.delay(i * 0.04, function()
+			local coin = part(self.folder, {
+				Size = Vector3.new(0.18, 0.9, 0.9),
+				Shape = Enum.PartType.Cylinder,
+				Color = Color3.fromRGB(255, 200, 50),
+				Material = Enum.Material.Metal,
+				Reflectance = 0.2,
+			})
+			local land =
+				Vector3.new(at.X + math.random(-40, 40) / 10, ORIGIN.Y + 0.1, at.Z + math.random(0, 40) / 10)
+			local start = os.clock()
+			local seconds = 0.6 + math.random() * 0.3
+			local peak = 3 + math.random() * 3
+			if i % 3 == 1 then
+				Sfx.play("coin", 0.9 + math.random() * 0.3)
+			end
+			while coin.Parent do
+				local k = math.min(1, (os.clock() - start) / seconds)
+				local pos = at:Lerp(land, k) + Vector3.new(0, math.sin(k * math.pi) * peak, 0)
+				coin.CFrame = CFrame.new(pos) * CFrame.Angles(0, k * 14, k * 9)
+				if k >= 1 then
+					break
+				end
+				RunService.RenderStepped:Wait()
+			end
+			coin.CFrame = CFrame.new(land) * CFrame.Angles(0, 0, math.rad(90))
+			task.delay(1.2, function()
+				tween(coin, 0.4, { Transparency = 1 })
+			end)
+			task.delay(1.7, function()
+				coin:Destroy()
+			end)
+		end)
+	end
+end
+
+-- Relíquia: uma joia que sobe girando dentro de um facho de luz.
+function Arena.relicGlow(self: any, at: Vector3)
+	local color = Color3.fromRGB(190, 120, 255)
+	local beam = neon(self.folder, Vector3.new(1.5, 0.2, 1.5), color, Enum.PartType.Block)
+	beam.Transparency = 0.5
+	beam.CFrame = CFrame.new(at.X, ORIGIN.Y, at.Z)
+	tween(beam, 0.5, { Size = Vector3.new(1.5, 14, 1.5), CFrame = CFrame.new(at.X, ORIGIN.Y + 7, at.Z) })
+	local gem = neon(self.folder, Vector3.one * 1.2, color, Enum.PartType.Block)
+	gem.CFrame = CFrame.new(at) * CFrame.Angles(math.rad(45), 0, math.rad(45))
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Range = 14
+	l.Brightness = 3
+	l.Parent = gem
+	tween(gem, 1.2, {
+		CFrame = CFrame.new(at + Vector3.new(0, 3, 0))
+			* CFrame.Angles(math.rad(45), math.pi * 2, math.rad(45)),
+	})
+	Sfx.play("reward", 1.2)
+	task.delay(1.4, function()
+		tween(beam, 0.4, { Transparency = 1 })
+		tween(gem, 0.4, { Transparency = 1 })
+	end)
+	task.delay(1.9, function()
+		beam:Destroy()
+		gem:Destroy()
+	end)
 end
 
 -- Anel mágico no chão de um lutador (escudo, cura, energia).

@@ -7,7 +7,10 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Cards = require(ReplicatedStorage:WaitForChild("Shared").Data.Cards)
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Cards = require(Shared.Data.Cards)
+local Relics = require(Shared.Data.Relics)
+local Combat = require(Shared.Core.Combat)
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
 local Fx = require(script.Parent.CombatFx)
@@ -15,6 +18,7 @@ local ArenaFolder = script.Parent.Parent:WaitForChild("Arena")
 local Arena = require(ArenaFolder.Arena)
 local Heroes = require(ArenaFolder.Heroes)
 local Monsters = require(ArenaFolder.Monsters)
+local Sfx = require(ArenaFolder.Sfx)
 
 local CombatScreen = {}
 CombatScreen.__index = CombatScreen
@@ -37,19 +41,6 @@ local function keyOf(t: any): string
 	return "{" .. table.concat(parts, ",") .. "}"
 end
 
--- Cor da magia de cada carta de ataque.
-local function spellColor(cardId: string): Color3
-	local icon = Theme.cardProjectile(cardId)
-	if icon == "❄" then
-		return Color3.fromRGB(140, 220, 255)
-	elseif icon == "🔥" or icon == "☄" then
-		return Color3.fromRGB(255, 130, 40)
-	elseif icon == "✦" then
-		return Color3.fromRGB(255, 230, 110)
-	end
-	return Color3.fromRGB(170, 120, 255)
-end
-
 function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent })
 	local root = Widgets.frame(parent, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	local function layer(): Frame
@@ -60,6 +51,7 @@ function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent }
 		top = layer(), -- título do turno
 		bottom = layer(), -- mão e botões
 		overlay = layer(), -- faixas de turno
+		rewards = layer(), -- painel de recompensas depois da vitória
 		remotes = remotes,
 		arena = Arena.new(),
 		view = nil :: any,
@@ -76,6 +68,9 @@ function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent }
 		playing = false,
 		idle = {} :: { () -> () },
 		hidden = {} :: { [number]: boolean }, -- cartas já jogadas, esperando a view nova
+		collected = {} :: { [string]: boolean }, -- itens do painel de recompensas já coletados
+		pickingCard = false,
+		holdUntil = 0,
 	}, CombatScreen)
 	self.header = Widgets.label(self.top, "", {
 		Size = UDim2.new(1, 0, 0, 30),
@@ -124,7 +119,7 @@ end
 
 -- Atualiza só o texto de status do grupo (mira e reações), sem recriar nada.
 function CombatScreen.refreshExtras(self: any)
-	if not self.view then
+	if not self.view or not self.view.combat then
 		return
 	end
 	for _, p in self.view.combat.players do
@@ -152,6 +147,11 @@ function CombatScreen.onReact(self: any, name: string, emote: number)
 end
 
 function CombatScreen.update(self: any, view: any)
+	if view.phase == "Reward" then
+		self.view = view
+		self:showRewards(view)
+		return
+	end
 	if not view.combat then
 		return
 	end
@@ -225,6 +225,8 @@ function CombatScreen.render(self: any)
 		me and me.energy,
 		me and me.skipped,
 		me and me.alive,
+		me and me.statuses,
+		self:soleEnemyStatuses(),
 	})
 	if bottomKey ~= self.bottomKey then
 		self.bottomKey = bottomKey
@@ -254,6 +256,7 @@ function CombatScreen.renderTop(self: any, selDef: any)
 				a.alive = e.alive
 				a:setBars(e.hp, e.maxHp, e.block, false)
 				a:setTexts(Theme.intentText(e.intent), e.name, Theme.statusText(e.statuses))
+				a:setBurning((e.statuses.Burn or 0) > 0)
 				if not e.alive then
 					a:setDead(false)
 				end
@@ -300,12 +303,16 @@ function CombatScreen.whenIdle(self: any, callback: () -> ())
 	end
 end
 
-function CombatScreen.playFx(self: any, events: { any })
+function CombatScreen.playFx(self: any, events: { any }, nextView: any?)
 	if not self.built then
 		return -- arena ainda vazia; a view a seguir já mostra o estado final
 	end
 	for _, a in events do
 		table.insert(self.queue, a)
+	end
+	-- Vitória: depois do golpe final, moedas e o anúncio, antes do painel de recompensas.
+	if nextView and nextView.phase == "Reward" and nextView.loot then
+		table.insert(self.queue, { kind = "Loot", loot = nextView.loot, results = {} })
 	end
 	if self.playing then
 		return
@@ -319,6 +326,9 @@ function CombatScreen.playFx(self: any, events: { any })
 			local speed = if #self.queue >= 6 then 2.5 elseif #self.queue >= 3 then 1.6 else 1
 			if os.clock() - started > MAX_PLAYBACK_SECONDS then
 				speed = 6
+			end
+			if a.kind == "Loot" then
+				speed = 1 -- a vitória nunca é acelerada
 			end
 			local ok, err = pcall(self.playAction, self, a, speed)
 			if not ok then
@@ -348,6 +358,10 @@ function CombatScreen.applyResult(self: any, r: any)
 	end
 	if r.kind == "Damage" then
 		if r.amount > 0 then
+			if a.side == "Player" then
+				Sfx.play(if r.amount >= 10 then "heavy_hit" else "hit")
+				Sfx.play("hurt")
+			end
 			a:knockback(if r.amount >= 10 then 1.6 else 1)
 			a:flash(Theme.color.bad)
 			a:float("-" .. r.amount, Theme.color.bad, if r.amount >= 10 then 1.4 else 1.1)
@@ -357,6 +371,7 @@ function CombatScreen.applyResult(self: any, r: any)
 		end
 		if (r.absorbed or 0) > 0 then
 			if r.amount == 0 then
+				Sfx.play("blocked")
 				a:knockback(0.4)
 				a:flash(Theme.color.shield)
 			end
@@ -364,23 +379,35 @@ function CombatScreen.applyResult(self: any, r: any)
 		end
 		a:setBars(r.hp, a.maxHp, r.block, true)
 		if r.died then
-			self.holdUntil = os.clock() + 0.8
+			self.holdUntil = os.clock() + 1.1
+			Sfx.play("death")
+			if a.side == "Enemy" then
+				task.delay(0.2, Sfx.play, "dissolve")
+				self.lastDeath = a:center()
+			end
 			a:setDead(true)
 		end
 	elseif r.kind == "Block" then
+		Sfx.play("shield")
 		self.arena:ring(a, Theme.color.shield)
 		a:float("+" .. r.amount .. " 🛡", Theme.color.shield, 0.9)
 		a:setBars(r.hp, a.maxHp, r.block, true)
 	elseif r.kind == "Heal" then
+		Sfx.play("heal")
 		self.arena:ring(a, Theme.color.good)
 		a:flash(Theme.color.good)
 		a:float("+" .. r.amount .. " ❤", Theme.color.good, 0.9)
 		a:setBars(r.hp, a.maxHp, r.block, true)
 	elseif r.kind == "Status" then
+		Sfx.play("debuff")
+		if r.status == "Burn" then
+			a:setBurning(true)
+		end
 		a:flash(Theme.color.status)
 		local name = (Theme.STATUS :: any)[r.status] or r.status
 		a:float(name .. " +" .. r.amount, Theme.color.status, 0.8)
 	elseif r.kind == "Energy" then
+		Sfx.play("energy")
 		self.arena:ring(a, Theme.color.gold)
 		a:float("+" .. r.amount .. " ⚡", Theme.color.gold, 0.9)
 	elseif r.kind == "Draw" then
@@ -434,28 +461,21 @@ function CombatScreen.playAction(self: any, a: any, speed: number)
 		wait(0.35)
 	elseif a.kind == "Card" then
 		local def = Cards.get(a.card)
+		Sfx.play("card")
 		if actor then
 			actor:float(Cards.nameFor(def, a.upgraded), Theme.color.highlight, 0.8)
 		end
 		local targets = damagedTargets(arena, a.results)
 		if def.kind == "Attack" and actor and #targets > 0 then
-			-- Aponta o orbe para o (primeiro) alvo e dispara um projétil em cada um.
+			-- Aponta o orbe para o (primeiro) alvo e lança a magia do elemento da carta em cada um.
 			local from = Heroes.castAt(actor, targets[1]:center(), speed)
-			local color = spellColor(a.card)
-			local big = def.cost >= 2
+			local element = Theme.cardArt(a.card).element
+			local power = if def.cost >= 2 then 1.4 else 1
 			for i, t in targets do
 				if i < #targets then
-					task.spawn(
-						arena.projectile,
-						arena,
-						from,
-						t:center(),
-						color,
-						0.3 / speed,
-						if big then 1.4 else 1
-					)
+					task.spawn(arena.spell, arena, element, from, t:center(), 0.32 / speed, power)
 				else
-					arena:projectile(from, t:center(), color, 0.3 / speed, if big then 1.4 else 1)
+					arena:spell(element, from, t:center(), 0.32 / speed, power)
 				end
 			end
 		elseif actor then
@@ -465,6 +485,7 @@ function CombatScreen.playAction(self: any, a: any, speed: number)
 		wait(0.35)
 	elseif a.kind == "Attack" then
 		if actor then
+			Sfx.play("lunge")
 			Monsters.attack(actor.kind, actor, arena:reach(actor), speed)
 			if actor.heavy then
 				arena:shake(0.8)
@@ -496,10 +517,33 @@ function CombatScreen.playAction(self: any, a: any, speed: number)
 		wait(0.35)
 	elseif a.kind == "Burn" then
 		if actor then
+			Sfx.play("burn")
 			arena:burst(actor:center(), Color3.fromRGB(255, 120, 30), 3)
 		end
 		self:applyResults(a.results, speed)
 		wait(0.35)
+	elseif a.kind == "Loot" then
+		-- Espera o último monstro se desfazer, anuncia a vitória e solta as moedas.
+		local hold = self.holdUntil - os.clock()
+		if hold > 0 then
+			task.wait(hold)
+		end
+		Sfx.play("victory")
+		Fx.banner(self.overlay, "Vitória!", Theme.color.gold)
+		local mine = nil
+		for _, l in a.loot do
+			if l.id == Players.LocalPlayer.UserId then
+				mine = l
+			end
+		end
+		local at = self.lastDeath or arena:enemyCenter()
+		if mine and mine.gold > 0 then
+			arena:coins(at, math.clamp(math.floor(mine.gold / 3), 6, 18))
+		end
+		if mine and mine.relic then
+			arena:relicGlow(at)
+		end
+		task.wait(1.3)
 	end
 end
 
@@ -579,6 +623,7 @@ function CombatScreen.renderBottom(self: any, me: any, selDef: any)
 	Widgets.row(hand, gap)
 	for order, c in cards do
 		local playable = not me.skipped and c.cost <= me.energy
+		local text, textColor = self:cardText(c, me)
 		local cardButton = Widgets.card(hand, c.id, c.upgraded, function()
 			if not playable then
 				return
@@ -595,7 +640,13 @@ function CombatScreen.renderBottom(self: any, me: any, selDef: any)
 				self:sendAim(nil)
 			end
 			self:render()
-		end, { playable = playable, selected = self.selected == c.uid, order = order })
+		end, {
+			playable = playable,
+			selected = self.selected == c.uid,
+			order = order,
+			text = text,
+			textColor = textColor,
+		})
 		cardButton.ZIndex = if self.selected == c.uid then 5 else 1
 	end
 
@@ -611,6 +662,280 @@ function CombatScreen.renderBottom(self: any, me: any, selDef: any)
 			Font = Theme.fontBold,
 		})
 	end
+end
+
+-- ───────────── Texto das cartas com status ─────────────
+
+-- Status do único inimigo vivo (para o Vulnerável entrar na conta), ou nil.
+function CombatScreen.soleEnemyStatuses(self: any): any
+	local alive, count = nil, 0
+	for _, e in self.view.combat.enemies do
+		if e.alive then
+			count += 1
+			alive = e
+		end
+	end
+	return if count == 1 and alive then alive.statuses else nil
+end
+
+-- Texto da carta com o dano real (fraqueza de quem joga, vulnerável do alvo) e a cor
+-- que mostra se ficou menor (vermelho) ou maior (verde). nil quando não muda nada.
+function CombatScreen.cardText(self: any, c: any, me: any): (string?, Color3?)
+	if not me then
+		return nil, nil
+	end
+	local def = Cards.get(c.id)
+	local target = self:soleEnemyStatuses()
+	local out = {}
+	local diff = 0
+	for _, e in Cards.effectsFor(def, c.upgraded) do
+		if e.kind == "Damage" then
+			local n = Combat.damageFor(e.amount, me.statuses, if e.to == "Self" then nil else target)
+			diff += n - e.amount
+			local copy = table.clone(e)
+			copy.amount = n
+			table.insert(out, copy)
+		else
+			table.insert(out, e)
+		end
+	end
+	if diff == 0 then
+		return nil, nil
+	end
+	return Cards.describe(out), if diff < 0 then Color3.fromRGB(170, 30, 30) else Color3.fromRGB(20, 120, 40)
+end
+
+-- ───────────── Painel de recompensas ─────────────
+
+local function rewardRow(
+	parent: Instance,
+	order: number,
+	icon: string,
+	title: string,
+	sub: string?,
+	done: boolean,
+	onClick: () -> ()
+)
+	local row = Widgets.button(parent, "", onClick, {
+		Size = UDim2.fromOffset(460, 66),
+		BackgroundColor3 = if done then Theme.color.disabled else Theme.color.panelLight,
+		AutoButtonColor = not done,
+		LayoutOrder = order,
+	})
+	Widgets.label(row, icon, {
+		Size = UDim2.fromOffset(60, 66),
+		TextSize = 36,
+		TextWrapped = false,
+	})
+	Widgets.label(row, (if done then "✓ " else "") .. title, {
+		Size = UDim2.new(1, -76, 0, if sub then 34 else 66),
+		Position = UDim2.fromOffset(66, if sub then 4 else 0),
+		Font = Theme.fontBold,
+		TextSize = 22,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextColor3 = if done then Theme.color.muted else Theme.color.text,
+	})
+	if sub then
+		Widgets.label(row, sub, {
+			Size = UDim2.new(1, -76, 0, 26),
+			Position = UDim2.fromOffset(66, 36),
+			TextSize = 15,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Theme.color.muted,
+		})
+	end
+	return row
+end
+
+function CombatScreen.showRewards(self: any, view: any)
+	if not self.rewardsShown then
+		self.rewardsShown = true
+		Widgets.clear(self.bottom)
+		self.bottomKey = ""
+		self.header.Text = ""
+		for _, a in self.arena.actors do
+			a:setTargetable(false)
+		end
+		Sfx.play("reward")
+	end
+	local root = self.rewards
+	Widgets.clear(root)
+	Widgets.frame(root, {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = Color3.new(0, 0, 0),
+		BackgroundTransparency = 0.5,
+	})
+	local myId = Players.LocalPlayer.UserId
+	local mine = nil
+	for _, l in view.loot or {} do
+		if l.id == myId then
+			mine = l
+		end
+	end
+	if self.pickingCard and not view.chosen then
+		self:renderCardPick(root, view)
+		return
+	end
+
+	local panel = Widgets.frame(root, {
+		Size = UDim2.fromOffset(520, 450),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.48),
+	})
+	Widgets.corner(panel, 16)
+	Widgets.stroke(panel, Theme.color.gold, 3)
+	Widgets.label(panel, "Recompensas", {
+		Size = UDim2.new(1, 0, 0, 56),
+		Position = UDim2.fromOffset(0, 8),
+		Font = Theme.fontBold,
+		TextSize = 34,
+		TextColor3 = Theme.color.gold,
+	})
+	local list = Widgets.frame(panel, {
+		Size = UDim2.new(1, 0, 0, 230),
+		Position = UDim2.fromOffset(0, 70),
+		BackgroundTransparency = 1,
+	})
+	Widgets.column(list, 10)
+
+	local function collect(key: string, sound: string, times: number)
+		if self.collected[key] then
+			return
+		end
+		self.collected[key] = true
+		for i = 1, times do
+			task.delay((i - 1) * 0.08, Sfx.play, sound, 1 + i * 0.05)
+		end
+		self:showRewards(self.view)
+	end
+
+	if mine and mine.gold > 0 then
+		rewardRow(list, 1, "🪙", mine.gold .. " de ouro", nil, self.collected.gold == true, function()
+			collect("gold", "coin", 4)
+		end)
+	end
+	if mine and mine.relic then
+		local relic = Relics.get(mine.relic)
+		rewardRow(list, 2, "💎", relic.name, relic.text, self.collected.relic == true, function()
+			collect("relic", "reward", 1)
+		end)
+	end
+	local legendary = mine and mine.legendary
+	if view.chosen then
+		rewardRow(list, 3, "🃏", "Carta resolvida", nil, true, function() end)
+	elseif view.choices and #view.choices > 0 then
+		rewardRow(
+			list,
+			3,
+			if legendary then "👑" else "🃏",
+			if legendary then "Escolher uma carta lendária" else "Adicionar uma carta ao baralho",
+			nil,
+			false,
+			function()
+				self.pickingCard = true
+				self:showRewards(self.view)
+			end
+		)
+	end
+
+	Widgets.label(panel, "🪙 " .. tostring(view.me and view.me.gold or 0), {
+		Size = UDim2.fromOffset(160, 40),
+		Position = UDim2.new(0, 20, 1, -64),
+		Font = Theme.fontBold,
+		TextSize = 24,
+		TextColor3 = Theme.color.gold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+	local waiting = #(view.waitingFor or {}) > 0
+	local proceedText = if not view.chosen
+		then "Prosseguir"
+		elseif waiting then "Esperando " .. table.concat(view.waitingFor, ", ")
+		else "..."
+	Widgets.button(panel, proceedText, function()
+		if view.chosen then
+			return
+		end
+		-- Prosseguir coleta o que faltou e pula a carta, se ela não foi escolhida.
+		self.collected.gold = true
+		self.collected.relic = true
+		self.remotes.ChooseReward:FireServer(nil)
+	end, {
+		Size = UDim2.fromOffset(250, 60),
+		Position = UDim2.new(1, -270, 1, -76),
+		BackgroundColor3 = if view.chosen then Theme.color.disabled else Theme.color.good,
+		TextSize = if view.chosen then 16 else 26,
+	})
+
+	-- No multiplayer: o que cada um do grupo ganhou.
+	if view.loot and #view.loot > 1 then
+		local side = Widgets.frame(root, {
+			Size = UDim2.fromOffset(250, 60 + #view.loot * 52),
+			Position = UDim2.new(0.5, 280, 0.48, -225),
+		})
+		Widgets.corner(side, 12)
+		Widgets.label(side, "Grupo", {
+			Size = UDim2.new(1, 0, 0, 40),
+			Font = Theme.fontBold,
+			TextSize = 22,
+		})
+		for i, l in view.loot do
+			local parts = { "🪙 " .. l.gold }
+			if l.relic then
+				table.insert(parts, "💎 " .. Relics.get(l.relic).name)
+			end
+			Widgets.label(
+				side,
+				(if l.id == myId then "Você" else l.name) .. "\n" .. table.concat(parts, "  "),
+				{
+					Size = UDim2.new(1, -16, 0, 48),
+					Position = UDim2.fromOffset(8, 40 + (i - 1) * 52),
+					TextSize = 16,
+					TextXAlignment = Enum.TextXAlignment.Left,
+				}
+			)
+		end
+	end
+end
+
+-- Escolha de 1 entre as cartas oferecidas (ou pular).
+function CombatScreen.renderCardPick(self: any, root: Instance, view: any)
+	Widgets.label(root, "Escolha uma carta", {
+		Size = UDim2.new(1, 0, 0, 60),
+		Position = UDim2.fromOffset(0, 120),
+		Font = Theme.fontBold,
+		TextSize = 38,
+	})
+	local row = Widgets.frame(root, {
+		Size = UDim2.new(1, 0, 0, 260),
+		Position = UDim2.fromOffset(0, 200),
+		BackgroundTransparency = 1,
+	})
+	Widgets.row(row, 30)
+	for i, id in view.choices or {} do
+		local card = Widgets.card(row, id, false, function()
+			Sfx.play("reward")
+			self.pickingCard = false
+			self.remotes.ChooseReward:FireServer(id)
+		end, { order = i })
+		local scale = Instance.new("UIScale")
+		scale.Scale = 0.2
+		scale.Parent = card
+		Fx.tween(scale, 0.3 + i * 0.08, { Scale = 1.15 }, Enum.EasingStyle.Back)
+	end
+	local buttons = Widgets.frame(root, {
+		Size = UDim2.new(1, 0, 0, 70),
+		Position = UDim2.fromOffset(0, 500),
+		BackgroundTransparency = 1,
+	})
+	Widgets.row(buttons, 20)
+	Widgets.button(buttons, "Voltar", function()
+		self.pickingCard = false
+		self:showRewards(self.view)
+	end, { Size = UDim2.fromOffset(200, 64), LayoutOrder = 1 })
+	Widgets.button(buttons, "Pular carta", function()
+		self.pickingCard = false
+		self.remotes.ChooseReward:FireServer(nil)
+	end, { Size = UDim2.fromOffset(200, 64), LayoutOrder = 2, BackgroundColor3 = Theme.color.disabled })
 end
 
 return CombatScreen

@@ -105,7 +105,63 @@ function Actor.new(model: Model, root: BasePart, side: string, id: number, folde
 	self.highlight = hl
 
 	self:buildBillboard(folder)
+	self:buildAuras(folder)
 	return self
+end
+
+-- Peça invisível presa no meio do corpo (fica fora do modelo para não entrar no destaque).
+local function attached(self: any, folder: Instance, name: string, size: Vector3): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.Shape = Enum.PartType.Ball
+	p.Transparency = 1
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Massless = true
+	p.CastShadow = false
+	p.CFrame = self.root.CFrame * CFrame.new(0, self.height / 2 - self.rootAbove, 0)
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = self.root
+	weld.Part1 = p
+	weld.Parent = p
+	p.Parent = folder
+	return p
+end
+
+-- Bolha de escudo e fogo da queimadura, ligados conforme o estado.
+function Actor.buildAuras(self: any, folder: Instance)
+	local s = math.max(self.width, self.height) * 1.08
+	local bubble = attached(self, folder, "ShieldBubble", Vector3.one * s)
+	bubble.Material = Enum.Material.ForceField
+	bubble.Color = Theme.color.shield
+	self.bubble = bubble
+	self.bubbleOn = false
+
+	local core = attached(self, folder, "BurnCore", Vector3.one * 0.5)
+	local fire = Instance.new("Fire")
+	fire.Size = math.clamp(self.width * 0.9, 3, 9)
+	fire.Heat = 7
+	fire.Color = Color3.fromRGB(255, 120, 30)
+	fire.SecondaryColor = Color3.fromRGB(255, 220, 80)
+	fire.Enabled = false
+	fire.Parent = core
+	self.fire = fire
+	self.auras = { bubble, core }
+end
+
+function Actor.setShield(self: any, block: number)
+	local on = block > 0 and self.alive
+	if on == self.bubbleOn then
+		return
+	end
+	self.bubbleOn = on
+	tween(self.bubble, 0.3, { Transparency = if on then 0 else 1 })
+end
+
+function Actor.setBurning(self: any, on: boolean)
+	self.fire.Enabled = on and self.alive
 end
 
 -- Pé do personagem: `ground` é o ponto no chão, `facing` a direção para onde olha.
@@ -169,6 +225,12 @@ function Actor.buildBillboard(self: any, folder: Instance)
 		BackgroundColor3 = Theme.color.hpBack,
 	})
 	corner(back, 0.4)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Theme.color.shield
+	stroke.Thickness = 2
+	stroke.Enabled = false
+	stroke.Parent = back
+	g.backStroke = stroke
 	g.hpFill = frame(back, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Theme.color.hpFill })
 	corner(g.hpFill, 0.4)
 	g.hpText = label(
@@ -200,7 +262,17 @@ function Actor.setBars(self: any, hp: number, maxHp: number, block: number, anim
 		g.hpFill.Size = size
 	end
 	g.hpText.Text = string.format("%d/%d", hp, maxHp)
-	g.shield.Text = if block > 0 then "🛡" .. block else ""
+	-- Com escudo a barra fica azul e o número do escudo aparece ao lado.
+	local shielded = block > 0
+	local color = if shielded then Theme.color.shield else Theme.color.hpFill
+	if animate then
+		tween(g.hpFill, 0.2, { BackgroundColor3 = color })
+	else
+		g.hpFill.BackgroundColor3 = color
+	end
+	g.backStroke.Enabled = shielded
+	g.shield.Text = if shielded then "🛡" .. block else ""
+	self:setShield(block)
 end
 
 function Actor.setTexts(self: any, title: string, name: string, info: string)
@@ -323,6 +395,12 @@ function Actor.setDead(self: any, animate: boolean)
 	end
 	self.deadShown = true
 	self:setTargetable(false)
+	self.fire.Enabled = false
+	self:setShield(0)
+	if self.side == "Enemy" then
+		self:dissolve(animate)
+		return
+	end
 	local seconds = if animate then 0.7 else 0
 	local fall = if self.side == "Enemy"
 		then CFrame.new(0, -self.height * 0.25, 0) * CFrame.Angles(0, 0, math.rad(-35))
@@ -343,14 +421,89 @@ function Actor.setDead(self: any, animate: boolean)
 			end
 		elseif d:IsA("Decal") then
 			d.Transparency = fade
-		elseif d:IsA("ParticleEmitter") or d:IsA("PointLight") then
+		elseif d:IsA("ParticleEmitter") or d:IsA("PointLight") or d:IsA("Fire") then
 			(d :: any).Enabled = false
 		end
 	end
 	self.gui.title.Text = if self.side == "Enemy" then "Derrotado" else self.gui.title.Text
 end
 
+-- Morte do monstro: clarão branco, treme, se desfaz em fumaça e faíscas e some.
+function Actor.dissolve(self: any, animate: boolean)
+	local parts = {}
+	for _, d in self.model:GetDescendants() do
+		if d:IsA("BasePart") and d ~= self.root then
+			table.insert(parts, d)
+		elseif d:IsA("ParticleEmitter") or d:IsA("PointLight") or d:IsA("Fire") then
+			(d :: any).Enabled = false
+		elseif d:IsA("Decal") then
+			d.Transparency = 1
+		end
+	end
+	if not animate then
+		for _, p in parts do
+			p.Transparency = 1
+		end
+		self.billboard.Enabled = false
+		return
+	end
+	local hl = self.highlight
+	hl.FillColor = Color3.new(1, 1, 1)
+	hl.FillTransparency = 0
+	-- treme parado por um instante
+	task.spawn(function()
+		for i = 1, 6 do
+			self.offset.Value = CFrame.new((if i % 2 == 0 then 1 else -1) * 0.25, 0, 0)
+			task.wait(0.035)
+		end
+		self.offset.Value = CFrame.identity
+		-- fumaça escura + faíscas na cor do monstro
+		local core = self.auras[2]
+		local smoke = Instance.new("ParticleEmitter")
+		smoke.Color = ColorSequence.new(Color3.fromRGB(40, 30, 50))
+		smoke.Size =
+			NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 3) })
+		smoke.Transparency =
+			NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+		smoke.Lifetime = NumberRange.new(0.8, 1.4)
+		smoke.Speed = NumberRange.new(2, 6)
+		smoke.SpreadAngle = Vector2.new(180, 180)
+		smoke.Acceleration = Vector3.new(0, 4, 0)
+		smoke.Rate = 0
+		smoke.Parent = core
+		local sparks = Instance.new("ParticleEmitter")
+		sparks.Color = ColorSequence.new(if parts[1] then parts[1].Color else Color3.new(1, 1, 1))
+		sparks.LightEmission = 1
+		sparks.Size =
+			NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+		sparks.Lifetime = NumberRange.new(0.6, 1.2)
+		sparks.Speed = NumberRange.new(4, 10)
+		sparks.SpreadAngle = Vector2.new(180, 180)
+		sparks.Acceleration = Vector3.new(0, 6, 0)
+		sparks.Rate = 0
+		sparks.Parent = core
+		smoke:Emit(math.floor(12 + self.height * 3))
+		sparks:Emit(math.floor(20 + self.height * 4))
+		tween(hl, 0.6, { FillTransparency = 1 })
+		self:tweenOffset(
+			CFrame.new(0, -self.height * 0.3, 0),
+			0.7,
+			Enum.EasingStyle.Quad,
+			Enum.EasingDirection.In
+		)
+		for _, p in parts do
+			tween(p, 0.6, { Transparency = 1 })
+		end
+		tween(self.gui.title, 0.4, { TextTransparency = 1 })
+		task.wait(0.5)
+		self.billboard.Enabled = false
+	end)
+end
+
 function Actor.destroy(self: any)
+	for _, a in self.auras do
+		a:Destroy()
+	end
 	self.billboard:Destroy()
 	self.model:Destroy()
 end

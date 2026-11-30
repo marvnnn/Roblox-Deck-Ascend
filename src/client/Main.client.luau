@@ -55,7 +55,7 @@ end
 
 local SCREENS: { [string]: any } = {
 	Combat = CombatScreen,
-	Reward = ChoiceScreens,
+	Reward = CombatScreen, -- o painel de recompensas abre por cima da arena
 	Shop = ChoiceScreens,
 	Rest = ChoiceScreens,
 	Rps = RpsScreen,
@@ -86,7 +86,7 @@ local function applyView(view: any)
 		currentModule = module
 	end
 	currentKind = kind
-	backdrop.Visible = kind == "Reward" or kind == "Shop" or kind == "Rest"
+	backdrop.Visible = kind == "Shop" or kind == "Rest"
 	if current then
 		local ok, err = pcall(current.update, current, view)
 		if not ok then
@@ -102,7 +102,7 @@ local pendingView: any = nil
 remotes.View.OnClientEvent:Connect(function(view: any)
 	local fx = view.combatFx
 	if fx and currentKind == "Combat" and current and current.playFx then
-		current:playFx(fx.events)
+		current:playFx(fx.events, view)
 	end
 	if current and current.isBusy and current:isBusy() then
 		local waiting = pendingView ~= nil

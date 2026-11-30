@@ -54,24 +54,43 @@ Theme.ENEMY_ART = {
 }
 Theme.PLAYER_ART = "🧙" -- enquanto a foto do avatar não carrega
 
--- Projétil das cartas de ataque, pelo nome do id da carta.
-function Theme.cardProjectile(cardId: string): string
-	for _, pair in
-		{
-			{ "gel", "❄" },
-			{ "fogo", "🔥" },
-			{ "bras", "🔥" },
-			{ "fenix", "🔥" },
-			{ "meteoro", "☄" },
-			{ "fagulha", "✦" },
-			{ "faisca", "✦" },
-		}
-	do
-		if string.find(cardId, pair[1], 1, true) then
-			return pair[2]
-		end
-	end
-	return "✨"
+-- Arte de cada carta: elemento da magia (efeito na arena), ícone e duas cores de fundo.
+-- Para usar uma imagem de verdade, troque o ícone por "rbxassetid://...".
+type CardArt = { element: string, icon: string, from: Color3, to: Color3 }
+local FIRE = { Color3.fromRGB(255, 170, 50), Color3.fromRGB(170, 30, 20) }
+local ICE = { Color3.fromRGB(200, 240, 255), Color3.fromRGB(40, 110, 200) }
+local SPARK = { Color3.fromRGB(255, 245, 150), Color3.fromRGB(200, 130, 20) }
+local ARCANE = { Color3.fromRGB(210, 170, 255), Color3.fromRGB(70, 30, 140) }
+local SHIELD = { Color3.fromRGB(190, 220, 255), Color3.fromRGB(50, 80, 150) }
+local LIFE = { Color3.fromRGB(190, 255, 190), Color3.fromRGB(30, 130, 70) }
+local GOLD = { Color3.fromRGB(255, 240, 170), Color3.fromRGB(190, 130, 20) }
+local function art(element: string, icon: string, colors: { Color3 }): CardArt
+	return { element = element, icon = icon, from = colors[1], to = colors[2] }
+end
+Theme.CARD_ART = {
+	faisca = art("spark", "⚡", SPARK),
+	fagulha_dupla = art("spark", "✨", SPARK),
+	bola_de_fogo = art("fire", "🔥", FIRE),
+	chuva_de_brasas = art("fire", "☄", FIRE),
+	chama_da_fenix = art("fire", "🦅", FIRE),
+	incendiar = art("fire", "🔥", FIRE),
+	meteoro = art("meteor", "☄", FIRE),
+	toque_gelido = art("ice", "❄", ICE),
+	lanca_de_gelo = art("ice", "🧊", ICE),
+	muralha_de_gelo = art("ice", "🧊", ICE),
+	tempestade_arcana = art("arcane", "🌀", ARCANE),
+	marca_arcana = art("arcane", "🎯", ARCANE),
+	dobra_do_tempo = art("arcane", "⏳", ARCANE),
+	barreira_arcana = art("shield", "🛡", SHIELD),
+	escudo_compartilhado = art("shield", "🛡", SHIELD),
+	egide_eterna = art("shield", "🛡", GOLD),
+	toque_curativo = art("heal", "💚", LIFE),
+	transferir_mana = art("energy", "🔮", ARCANE),
+	estudo_rapido = art("draw", "📖", GOLD),
+} :: { [string]: CardArt }
+
+function Theme.cardArt(cardId: string): CardArt
+	return Theme.CARD_ART[cardId] or art("arcane", "✨", ARCANE)
 end
 
 function Theme.statusText(statuses: { [string]: number }?): string
@@ -90,9 +109,12 @@ function Theme.intentText(intent: any): string
 		return ""
 	end
 	if intent.kind == "Attack" then
+		-- intent.damage já vem do servidor com fraqueza/vulnerável aplicados.
+		local n = intent.damage or intent.amount
+		local mark = if n < intent.amount then "↓" elseif n > intent.amount then "↑" else ""
 		return if intent.hits > 1
-			then string.format("⚔ %d×%d", intent.amount, intent.hits)
-			else "⚔ " .. intent.amount
+			then string.format("⚔ %d%s×%d", n, mark, intent.hits)
+			else "⚔ " .. n .. mark
 	elseif intent.kind == "Block" then
 		return "🛡 " .. intent.amount
 	elseif intent.kind == "Debuff" then
