@@ -1,6 +1,8 @@
 --!strict
--- Tela de combate 2D: inimigos em cima, grupo no meio, mão embaixo.
--- Cada parte só é redesenhada quando o que ela mostra muda, para não perder toques.
+-- Tela de combate: a luta acontece numa arena 3D (grupo à esquerda, monstros à direita,
+-- câmera de lado) e as cartas ficam na interface 2D, embaixo.
+-- O servidor manda as ações do combate (view.combatFx); elas tocam em fila na arena, e a
+-- próxima view só é aplicada quando a fila acaba (ver Main.client).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,6 +10,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Cards = require(ReplicatedStorage:WaitForChild("Shared").Data.Cards)
 local Theme = require(script.Parent.Theme)
 local Widgets = require(script.Parent.Widgets)
+local Fx = require(script.Parent.CombatFx)
+local ArenaFolder = script.Parent.Parent:WaitForChild("Arena")
+local Arena = require(ArenaFolder.Arena)
+local Heroes = require(ArenaFolder.Heroes)
+local Monsters = require(ArenaFolder.Monsters)
 
 local CombatScreen = {}
 CombatScreen.__index = CombatScreen
@@ -15,6 +22,7 @@ CombatScreen.__index = CombatScreen
 local AIM_SECONDS = 4
 local HAND_WIDTH = 1010
 local CARD_WIDTH = 150
+local MAX_PLAYBACK_SECONDS = 6 -- teto de segurança para uma fila de animações
 
 local function keyOf(t: any): string
 	-- Chave textual estável de uma tabela simples (para saber se algo mudou).
@@ -29,28 +37,73 @@ local function keyOf(t: any): string
 	return "{" .. table.concat(parts, ",") .. "}"
 end
 
+-- Cor da magia de cada carta de ataque.
+local function spellColor(cardId: string): Color3
+	local icon = Theme.cardProjectile(cardId)
+	if icon == "❄" then
+		return Color3.fromRGB(140, 220, 255)
+	elseif icon == "🔥" or icon == "☄" then
+		return Color3.fromRGB(255, 130, 40)
+	elseif icon == "✦" then
+		return Color3.fromRGB(255, 230, 110)
+	end
+	return Color3.fromRGB(170, 120, 255)
+end
+
 function CombatScreen.mount(parent: Instance, remotes: { [string]: RemoteEvent })
 	local root = Widgets.frame(parent, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	local function layer(): Frame
 		return Widgets.frame(root, { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
 	end
-	return setmetatable({
+	local self = setmetatable({
 		root = root,
-		top = layer(), -- inimigos e grupo
+		top = layer(), -- título do turno
 		bottom = layer(), -- mão e botões
+		overlay = layer(), -- faixas de turno
 		remotes = remotes,
+		arena = Arena.new(),
 		view = nil :: any,
 		selected = nil :: number?,
+		targetKind = "None",
 		lastAim = "none",
-		topKey = "",
 		bottomKey = "",
+		built = false,
+		header = nil :: TextLabel?,
 		extraLabels = {} :: { [string]: TextLabel },
 		aims = {} :: { [string]: { target: number?, at: number } },
 		reactions = {} :: { [string]: { emote: number, at: number } },
+		queue = {} :: { any },
+		playing = false,
+		idle = {} :: { () -> () },
+		hidden = {} :: { [number]: boolean }, -- cartas já jogadas, esperando a view nova
 	}, CombatScreen)
+	self.header = Widgets.label(self.top, "", {
+		Size = UDim2.new(1, 0, 0, 30),
+		Position = UDim2.fromOffset(0, 6),
+		TextColor3 = Theme.color.text,
+		TextStrokeTransparency = 0.4,
+	})
+	-- Toque/clique num lutador da arena.
+	self.arena.onPick = function(a: any)
+		if not a.alive then
+			return
+		end
+		if a.side == "Enemy" and self.targetKind == "Enemy" then
+			self:play(a.id)
+		elseif a.side == "Player" and self.targetKind == "Ally" then
+			self:play(a.index)
+		end
+	end
+	self.arena.onHover = function(a: any)
+		if a.side == "Enemy" and self.targetKind == "Enemy" and a.alive then
+			self:sendAim(a.id)
+		end
+	end
+	return self
 end
 
 function CombatScreen.destroy(self: any)
+	self.arena:destroy()
 	self.root:Destroy()
 end
 
@@ -60,7 +113,7 @@ function CombatScreen.extraText(self: any, p: any): string
 	local aim = self.aims[p.name]
 	if aim and now - aim.at < AIM_SECONDS then
 		local target = aim.target and self.view.combat.enemies[aim.target]
-		extra = if target then "🎯 mirando em " .. target.name else "🎯 escolhendo alvo"
+		extra = if target then "🎯 " .. target.name else "🎯 escolhendo alvo"
 	end
 	local reaction = self.reactions[p.name]
 	if reaction and now - reaction.at < 3 then
@@ -99,7 +152,11 @@ function CombatScreen.onReact(self: any, name: string, emote: number)
 end
 
 function CombatScreen.update(self: any, view: any)
+	if not view.combat then
+		return
+	end
 	self.view = view
+	self.hidden = {}
 	if self.selected then
 		local still = false
 		for _, c in view.combat.hand do
@@ -126,6 +183,9 @@ end
 
 function CombatScreen.play(self: any, target: number?)
 	local uid = self.selected
+	if uid then
+		self.hidden[uid] = true -- some da mão já, sem esperar a animação
+	end
 	self.selected = nil
 	if uid then
 		self.remotes.PlayCard:FireServer(uid, target)
@@ -144,11 +204,11 @@ end
 function CombatScreen.render(self: any)
 	local combat = self.view.combat
 	local selDef = self:selectedDef()
-	local targetKind = if selDef then selDef.target else "None"
-	local topKey = keyOf({ combat.enemies, combat.players, combat.turn, targetKind, self.view.row })
-	if topKey ~= self.topKey then
-		self.topKey = topKey
-		self:renderTop(selDef)
+	self.targetKind = if selDef then selDef.target else "None"
+	-- Um erro na cena 3D não pode travar a mão de cartas.
+	local ok, err = pcall(self.renderTop, self, selDef)
+	if not ok then
+		warn("[Arena] " .. tostring(err))
 	end
 	local myId = Players.LocalPlayer.UserId
 	local me = nil
@@ -159,6 +219,7 @@ function CombatScreen.render(self: any)
 	end
 	local bottomKey = keyOf({
 		combat.hand,
+		self.hidden,
 		combat.pile,
 		self.selected,
 		me and me.energy,
@@ -171,106 +232,274 @@ function CombatScreen.render(self: any)
 	end
 end
 
+-- ───────────── Arena: placas e destaques ─────────────
+
 function CombatScreen.renderTop(self: any, selDef: any)
-	local root = self.top
-	Widgets.clear(root)
-	self.extraLabels = {}
 	local combat = self.view.combat
-	local myId = Players.LocalPlayer.UserId
-
-	Widgets.label(
-		root,
-		string.format("Andar 1 · Etapa %d/%d · Turno %d", self.view.row, self.view.rowCount, combat.turn),
-		{
-			Size = UDim2.new(1, 0, 0, 30),
-			Position = UDim2.fromOffset(0, 6),
-			TextColor3 = Theme.color.muted,
-		}
-	)
-
-	local enemyRow = Widgets.frame(root, {
-		Size = UDim2.new(1, -40, 0, 230),
-		Position = UDim2.fromOffset(20, 40),
-		BackgroundTransparency = 1,
-	})
-	Widgets.row(enemyRow, 24)
-	for _, e in combat.enemies do
-		local targetable = selDef ~= nil and selDef.target == "Enemy" and e.alive
-		local panel = Widgets.button(enemyRow, "", function()
-			if targetable then
-				self:play(e.index)
-			end
-		end, {
-			Size = UDim2.fromOffset(230, 220),
-			BackgroundColor3 = if e.alive then Theme.color.enemy else Theme.color.disabled,
-			LayoutOrder = e.index,
-		})
-		if targetable then
-			Widgets.stroke(panel, Theme.color.highlight, 5)
-			panel.MouseEnter:Connect(function()
-				self:sendAim(e.index)
-			end)
-		end
-		Widgets.label(panel, e.name, { Size = UDim2.new(1, 0, 0, 34), Font = Theme.fontBold, TextSize = 22 })
-		Widgets.label(panel, if e.alive then Theme.intentText(e.intent) else "Derrotado", {
-			Size = UDim2.new(1, 0, 0, 50),
-			Position = UDim2.fromOffset(0, 40),
-			Font = Theme.fontBold,
-			TextSize = 34,
-			TextColor3 = Theme.color.highlight,
-		})
-		Widgets.label(panel, string.format("❤ %d/%d   🛡 %d", e.hp, e.maxHp, e.block), {
-			Size = UDim2.new(1, 0, 0, 30),
-			Position = UDim2.fromOffset(0, 110),
-			TextSize = 22,
-		})
-		Widgets.label(panel, Theme.statusText(e.statuses), {
-			Size = UDim2.new(1, -10, 0, 50),
-			Position = UDim2.fromOffset(5, 150),
-			TextSize = 17,
-			TextColor3 = Theme.color.muted,
-		})
+	local arena = self.arena
+	if arena:sync(combat) and not self.built then
+		self.built = true
+		Fx.banner(self.overlay, "⚔ Luta!", Theme.color.highlight)
 	end
+	self.targetKind = if selDef then selDef.target else "None"
+	self.header.Text =
+		string.format("Andar 1 · Etapa %d/%d · Turno %d", self.view.row, self.view.rowCount, combat.turn)
 
-	local partyRow = Widgets.frame(root, {
-		Size = UDim2.new(1, -40, 0, 140),
-		Position = UDim2.fromOffset(20, 280),
-		BackgroundTransparency = 1,
-	})
-	Widgets.row(partyRow, 16)
-	for i, p in combat.players do
-		local targetable = selDef ~= nil and selDef.target == "Ally" and p.alive
-		local panel = Widgets.button(partyRow, "", function()
-			if targetable then
-				self:play(i)
+	for _, e in combat.enemies do
+		local a = arena:enemy(e.index)
+		if a then
+			-- Durante a fila de animações self.view é a view antiga (a nova espera no Main):
+			-- aí só o destaque de alvo muda, para não desfazer vida e mortes já animadas.
+			if not self.playing then
+				a.alive = e.alive
+				a:setBars(e.hp, e.maxHp, e.block, false)
+				a:setTexts(Theme.intentText(e.intent), e.name, Theme.statusText(e.statuses))
+				if not e.alive then
+					a:setDead(false)
+				end
 			end
-		end, {
-			Size = UDim2.fromOffset(270, 130),
-			BackgroundColor3 = if p.alive then Theme.color.ally else Theme.color.disabled,
-			LayoutOrder = i,
-		})
-		if targetable then
-			Widgets.stroke(panel, Theme.color.highlight, 5)
+			a:setTargetable(self.targetKind == "Enemy" and a.alive)
 		end
-		local status = if not p.alive then "💀 Caído" elseif p.skipped then "Pulou ✓" else "Jogando..."
-		Widgets.label(panel, (if p.id == myId then "Você" else p.name) .. " · " .. status, {
-			Size = UDim2.new(1, 0, 0, 30),
-			Font = Theme.fontBold,
-		})
-		Widgets.label(
-			panel,
-			string.format("❤ %d/%d   🛡 %d   ⚡ %d", p.hp, p.maxHp, p.block, p.energy),
-			{
-				Size = UDim2.new(1, 0, 0, 30),
-				Position = UDim2.fromOffset(0, 34),
-			}
-		)
-		self.extraLabels[p.name] = Widgets.label(panel, self:extraText(p), {
-			Size = UDim2.new(1, -10, 0, 56),
-			Position = UDim2.fromOffset(5, 68),
-			TextSize = 17,
-			TextColor3 = Theme.color.muted,
-		})
+	end
+	local myId = Players.LocalPlayer.UserId
+	self.extraLabels = {}
+	for i, p in combat.players do
+		local a = arena:player(p.id)
+		if a then
+			a.index = i
+			self.extraLabels[p.name] = a.gui.info
+			if not self.playing then
+				a.alive = p.alive
+				local status = if not p.alive then "💀" elseif p.skipped then "✓" else ""
+				a:setBars(p.hp, p.maxHp, p.block, false)
+				a:setTexts(
+					(if p.id == myId then "Você" else p.name) .. " " .. status,
+					"⚡ " .. p.energy,
+					self:extraText(p)
+				)
+				if not p.alive then
+					a:setDead(false)
+				end
+			end
+			a:setTargetable(self.targetKind == "Ally" and a.alive)
+		end
+	end
+end
+
+-- ───────────── Fila de animações ─────────────
+
+function CombatScreen.isBusy(self: any): boolean
+	return self.playing
+end
+
+function CombatScreen.whenIdle(self: any, callback: () -> ())
+	if self.playing then
+		table.insert(self.idle, callback)
+	else
+		task.spawn(callback)
+	end
+end
+
+function CombatScreen.playFx(self: any, events: { any })
+	if not self.built then
+		return -- arena ainda vazia; a view a seguir já mostra o estado final
+	end
+	for _, a in events do
+		table.insert(self.queue, a)
+	end
+	if self.playing then
+		return
+	end
+	self.playing = true
+	task.spawn(function()
+		local started = os.clock()
+		while #self.queue > 0 and self.root.Parent do
+			local a = table.remove(self.queue, 1)
+			-- Fila longa (vários jogadores agindo juntos) toca mais rápido.
+			local speed = if #self.queue >= 6 then 2.5 elseif #self.queue >= 3 then 1.6 else 1
+			if os.clock() - started > MAX_PLAYBACK_SECONDS then
+				speed = 6
+			end
+			local ok, err = pcall(self.playAction, self, a, speed)
+			if not ok then
+				warn("[CombatFx] " .. tostring(err))
+			end
+		end
+		-- Deixa a última morte terminar antes de trocar de tela.
+		local hold = (self.holdUntil or 0) - os.clock()
+		if hold > 0 then
+			task.wait(hold)
+		end
+		self.queue = {}
+		self.playing = false
+		local callbacks = self.idle
+		self.idle = {}
+		for _, cb in callbacks do
+			task.spawn(cb)
+		end
+	end)
+end
+
+-- Um resultado (dano, escudo, cura...) aparecendo no lutador.
+function CombatScreen.applyResult(self: any, r: any)
+	local a = self.arena:actorOf(r)
+	if not a then
+		return
+	end
+	if r.kind == "Damage" then
+		if r.amount > 0 then
+			a:knockback(if r.amount >= 10 then 1.6 else 1)
+			a:flash(Theme.color.bad)
+			a:float("-" .. r.amount, Theme.color.bad, if r.amount >= 10 then 1.4 else 1.1)
+			if r.amount >= 10 then
+				self.arena:shake(0.5)
+			end
+		end
+		if (r.absorbed or 0) > 0 then
+			if r.amount == 0 then
+				a:knockback(0.4)
+				a:flash(Theme.color.shield)
+			end
+			a:float(if r.amount == 0 then "Bloqueado" else "🛡-" .. r.absorbed, Theme.color.shield, 0.7)
+		end
+		a:setBars(r.hp, a.maxHp, r.block, true)
+		if r.died then
+			self.holdUntil = os.clock() + 0.8
+			a:setDead(true)
+		end
+	elseif r.kind == "Block" then
+		self.arena:ring(a, Theme.color.shield)
+		a:float("+" .. r.amount .. " 🛡", Theme.color.shield, 0.9)
+		a:setBars(r.hp, a.maxHp, r.block, true)
+	elseif r.kind == "Heal" then
+		self.arena:ring(a, Theme.color.good)
+		a:flash(Theme.color.good)
+		a:float("+" .. r.amount .. " ❤", Theme.color.good, 0.9)
+		a:setBars(r.hp, a.maxHp, r.block, true)
+	elseif r.kind == "Status" then
+		a:flash(Theme.color.status)
+		local name = (Theme.STATUS :: any)[r.status] or r.status
+		a:float(name .. " +" .. r.amount, Theme.color.status, 0.8)
+	elseif r.kind == "Energy" then
+		self.arena:ring(a, Theme.color.gold)
+		a:float("+" .. r.amount .. " ⚡", Theme.color.gold, 0.9)
+	elseif r.kind == "Draw" then
+		a:float("+" .. r.amount .. " 🃏", Theme.color.text, 0.8)
+	end
+end
+
+-- Aplica os resultados; golpes repetidos no mesmo alvo saem com um pequeno intervalo.
+function CombatScreen.applyResults(self: any, results: { any }, speed: number)
+	local hitNow: { [string]: boolean } = {}
+	for _, r in results do
+		local key = r.side .. r.id
+		if hitNow[key] then
+			task.wait(0.2 / speed)
+			hitNow = {}
+		end
+		hitNow[key] = true
+		self:applyResult(r)
+	end
+end
+
+-- Alvos distintos atingidos por dano nesta ação.
+local function damagedTargets(arena: any, results: { any }): { any }
+	local seen: { [string]: boolean } = {}
+	local out = {}
+	for _, r in results do
+		local key = r.side .. r.id
+		if r.kind == "Damage" and not seen[key] then
+			seen[key] = true
+			local a = arena:actorOf(r)
+			if a then
+				table.insert(out, a)
+			end
+		end
+	end
+	return out
+end
+
+function CombatScreen.playAction(self: any, a: any, speed: number)
+	local arena = self.arena
+	local function wait(seconds: number)
+		task.wait(seconds / speed)
+	end
+	local actor = arena:actorOf(a.actor)
+
+	if a.kind == "EnemyTurn" then
+		Fx.banner(self.overlay, "Turno dos inimigos", Theme.color.bad)
+		wait(0.6)
+	elseif a.kind == "NewTurn" then
+		Fx.banner(self.overlay, "Turno " .. tostring(a.turn), Theme.color.good)
+		wait(0.35)
+	elseif a.kind == "Card" then
+		local def = Cards.get(a.card)
+		if actor then
+			actor:float(Cards.nameFor(def, a.upgraded), Theme.color.highlight, 0.8)
+		end
+		local targets = damagedTargets(arena, a.results)
+		if def.kind == "Attack" and actor and #targets > 0 then
+			-- Aponta o orbe para o (primeiro) alvo e dispara um projétil em cada um.
+			local from = Heroes.castAt(actor, targets[1]:center(), speed)
+			local color = spellColor(a.card)
+			local big = def.cost >= 2
+			for i, t in targets do
+				if i < #targets then
+					task.spawn(
+						arena.projectile,
+						arena,
+						from,
+						t:center(),
+						color,
+						0.3 / speed,
+						if big then 1.4 else 1
+					)
+				else
+					arena:projectile(from, t:center(), color, 0.3 / speed, if big then 1.4 else 1)
+				end
+			end
+		elseif actor then
+			Heroes.channel(actor, speed)
+		end
+		self:applyResults(a.results, speed)
+		wait(0.35)
+	elseif a.kind == "Attack" then
+		if actor then
+			Monsters.attack(actor.kind, actor, arena:reach(actor), speed)
+			if actor.heavy then
+				arena:shake(0.8)
+			end
+		end
+		self:applyResults(a.results, speed)
+		wait(0.45)
+	elseif a.kind == "Block" then
+		if actor then
+			Monsters.guard(actor, speed)
+		end
+		self:applyResults(a.results, speed)
+		wait(0.35)
+	elseif a.kind == "Debuff" then
+		if actor then
+			Monsters.curse(actor, speed)
+			-- Nuvem de esporos/maldição voando até cada jogador.
+			local color = actor.spore or Theme.color.status
+			local from = actor:center()
+			for _, r in a.results do
+				local target = arena:actorOf(r)
+				if target then
+					task.spawn(arena.projectile, arena, from, target:center(), color, 0.35 / speed, 0.6)
+				end
+			end
+			wait(0.35)
+		end
+		self:applyResults(a.results, speed)
+		wait(0.35)
+	elseif a.kind == "Burn" then
+		if actor then
+			arena:burst(actor:center(), Color3.fromRGB(255, 120, 30), 3)
+		end
+		self:applyResults(a.results, speed)
+		wait(0.35)
 	end
 end
 
@@ -339,10 +568,16 @@ function CombatScreen.renderBottom(self: any, me: any, selDef: any)
 		BackgroundTransparency = 1,
 		ClipsDescendants = false,
 	})
-	local n = #combat.hand
+	local cards = {}
+	for _, c in combat.hand do
+		if not self.hidden[c.uid] then
+			table.insert(cards, c)
+		end
+	end
+	local n = #cards
 	local gap = if n > 1 then math.min(10, (HAND_WIDTH - n * CARD_WIDTH) / (n - 1)) else 10
 	Widgets.row(hand, gap)
-	for order, c in combat.hand do
+	for order, c in cards do
 		local playable = not me.skipped and c.cost <= me.energy
 		local cardButton = Widgets.card(hand, c.id, c.upgraded, function()
 			if not playable then

@@ -24,6 +24,10 @@ Theme.color = {
 	gold = Color3.fromRGB(250, 205, 70),
 	highlight = Color3.fromRGB(255, 230, 120),
 	disabled = Color3.fromRGB(110, 105, 120),
+	shield = Color3.fromRGB(120, 180, 255),
+	status = Color3.fromRGB(196, 150, 255),
+	hpBack = Color3.fromRGB(20, 16, 26),
+	hpFill = Color3.fromRGB(220, 70, 70),
 }
 
 Theme.font = Enum.Font.GothamMedium
@@ -38,6 +42,37 @@ Theme.NODE = {
 	Boss = "👑 Chefe",
 }
 Theme.REACTIONS = { "👍", "😂", "😱", "❤" }
+
+-- Aparência dos inimigos na tela de combate. Para usar imagem, troque por "rbxassetid://...".
+Theme.ENEMY_ART = {
+	lobo_sombrio = "🐺",
+	cogumelo_toxico = "🍄",
+	goblin_lanceiro = "👺",
+	espirito_do_musgo = "👻",
+	ent_furioso = "🌳",
+	guardia_corrompida = "👹",
+}
+Theme.PLAYER_ART = "🧙" -- enquanto a foto do avatar não carrega
+
+-- Projétil das cartas de ataque, pelo nome do id da carta.
+function Theme.cardProjectile(cardId: string): string
+	for _, pair in
+		{
+			{ "gel", "❄" },
+			{ "fogo", "🔥" },
+			{ "bras", "🔥" },
+			{ "fenix", "🔥" },
+			{ "meteoro", "☄" },
+			{ "fagulha", "✦" },
+			{ "faisca", "✦" },
+		}
+	do
+		if string.find(cardId, pair[1], 1, true) then
+			return pair[2]
+		end
+	end
+	return "✨"
+end
 
 function Theme.statusText(statuses: { [string]: number }?): string
 	local parts = {}

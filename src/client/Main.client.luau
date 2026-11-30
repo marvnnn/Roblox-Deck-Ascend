@@ -75,7 +75,7 @@ local function kindOf(view: any): string
 	return view.phase
 end
 
-remotes.View.OnClientEvent:Connect(function(view: any)
+local function applyView(view: any)
 	local kind = kindOf(view)
 	local module = SCREENS[kind]
 	if module ~= currentModule then
@@ -86,13 +86,40 @@ remotes.View.OnClientEvent:Connect(function(view: any)
 		currentModule = module
 	end
 	currentKind = kind
-	backdrop.Visible = kind == "Combat" or kind == "Reward" or kind == "Shop" or kind == "Rest"
+	backdrop.Visible = kind == "Reward" or kind == "Shop" or kind == "Rest"
 	if current then
 		local ok, err = pcall(current.update, current, view)
 		if not ok then
 			warn("[UI] " .. tostring(err))
 		end
 	end
+end
+
+-- Enquanto o combate anima (golpes, mortes), a próxima view espera; só a mais recente é aplicada.
+-- Isso também segura a troca para a recompensa até o golpe final terminar.
+local pendingView: any = nil
+
+remotes.View.OnClientEvent:Connect(function(view: any)
+	local fx = view.combatFx
+	if fx and currentKind == "Combat" and current and current.playFx then
+		current:playFx(fx.events)
+	end
+	if current and current.isBusy and current:isBusy() then
+		local waiting = pendingView ~= nil
+		pendingView = view
+		if not waiting then
+			current:whenIdle(function()
+				local latest = pendingView
+				pendingView = nil
+				if latest then
+					applyView(latest)
+				end
+			end)
+		end
+		return
+	end
+	pendingView = nil
+	applyView(view)
 end)
 
 remotes.AimUpdate.OnClientEvent:Connect(function(name: string, target: number?)

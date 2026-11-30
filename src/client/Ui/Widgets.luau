@@ -87,12 +87,13 @@ function Widgets.column(parent: Instance, padding: number): UIListLayout
 	return l
 end
 
-function Widgets.stroke(parent: Instance, color: Color3, thickness: number)
+function Widgets.stroke(parent: Instance, color: Color3, thickness: number): UIStroke
 	local s = Instance.new("UIStroke")
 	s.Color = color
 	s.Thickness = thickness
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Parent = parent
+	return s
 end
 
 -- Carta clicável. extra: texto extra no rodapé (ex.: preço).
