@@ -593,8 +593,16 @@ function Combat.getView(self: Combat, forPlayerId: number)
 			handCount = #p.deck:getHand(),
 		})
 	end
+	-- Dano real da intenção para quem vê: o Vulnerable do jogador perde 1 antes dos
+	-- inimigos agirem, e o Weak do inimigo só cai depois.
+	local viewer = self:findPlayer(forPlayerId)
+	local vulnerableAtHit = if viewer then (viewer.statuses.Vulnerable or 0) - 1 else 0
 	local enemies = {}
 	for _, e in self.enemies do
+		local intent: any = table.clone(e.pattern[e.intentIndex])
+		if intent.kind == "Attack" then
+			intent.damage = Combat.damageFor(intent.amount, e.statuses, { Vulnerable = vulnerableAtHit })
+		end
 		table.insert(enemies, {
 			index = e.index,
 			id = e.id,
@@ -604,7 +612,7 @@ function Combat.getView(self: Combat, forPlayerId: number)
 			block = e.block,
 			statuses = table.clone(e.statuses),
 			alive = e.alive,
-			intent = e.pattern[e.intentIndex],
+			intent = intent,
 		})
 	end
 	local hand = {}
